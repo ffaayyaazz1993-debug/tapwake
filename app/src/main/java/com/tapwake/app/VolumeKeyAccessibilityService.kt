@@ -25,7 +25,7 @@ class VolumeKeyAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        Log.d("TAPWAK", "Accessibility service connected; tiltLockPref=${Prefs.isTiltLockEnabled(this)}")
+        TapLog.d("TAPWAK", "Accessibility service connected; tiltLockPref=${Prefs.isTiltLockEnabled(this)}")
         tiltEngine = TiltLockEngine(this) { lockFromTilt() }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -50,7 +50,7 @@ class VolumeKeyAccessibilityService : AccessibilityService() {
         if (screenOn && Prefs.isTiltLockEnabled(this)) {
             tiltEngine?.lockAngleDegrees = Prefs.getTiltLockAngle(this)
             tiltEngine?.start()
-            Log.d("TAPWAK", "Lean-back-to-lock watching (angle=${Prefs.getTiltLockAngle(this)} deg)")
+            TapLog.d("TAPWAK", "Lean-back-to-lock watching (angle=${Prefs.getTiltLockAngle(this)} deg)")
         } else {
             tiltEngine?.stop()
         }
@@ -60,12 +60,12 @@ class VolumeKeyAccessibilityService : AccessibilityService() {
         val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (power?.isInteractive != true) return
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
-            Log.w("TAPWAK", "Lean-back lock needs Android 9+")
+            TapLog.w("TAPWAK", "Lean-back lock needs Android 9+")
             return
         }
         tiltEngine?.stop()
         val ok = performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
-        Log.d("TAPWAK", "Lean-back lock: performGlobalAction(LOCK_SCREEN)=$ok")
+        TapLog.d("TAPWAK", "Lean-back lock: performGlobalAction(LOCK_SCREEN)=$ok")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
@@ -81,7 +81,7 @@ class VolumeKeyAccessibilityService : AccessibilityService() {
         val power = getSystemService(Context.POWER_SERVICE) as? PowerManager
         if (power?.isInteractive == true) return false // screen on - behave normally
 
-        Log.d("TAPWAK", "Volume key ${event.keyCode} via accessibility - waking")
+        TapLog.d("TAPWAK", "Volume key ${event.keyCode} via accessibility - waking")
         WakeService.wakeFromExternal(this, "volume")
         return true // consume it: the key works as a power button, not a volume step
     }

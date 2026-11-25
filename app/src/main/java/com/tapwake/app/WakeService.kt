@@ -78,13 +78,13 @@ class WakeService : Service() {
     private val simulateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == ACTION_SIMULATE_LIFT) {
-                Log.d("TAPWAK", "Simulated lift received (dynamic receiver)")
+                TapLog.d("TAPWAK", "Simulated lift received (dynamic receiver)")
                 onLiftDetected()
             } else if (intent.action == ACTION_SIMULATE_SHAKE) {
-                Log.d("TAPWAK", "Simulated shake received (dynamic receiver)")
+                TapLog.d("TAPWAK", "Simulated shake received (dynamic receiver)")
                 onShakeDetected()
             } else if (intent.action == ACTION_SIMULATE_AIR_WAVE) {
-                Log.d("TAPWAK", "Simulated air wave received (dynamic receiver)")
+                TapLog.d("TAPWAK", "Simulated air wave received (dynamic receiver)")
                 onAirWaveDetected()
             }
         }
@@ -101,14 +101,14 @@ class WakeService : Service() {
             if (!Prefs.isVolumeWakeEnabled(context)) return
             val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
             if (powerManager?.isInteractive == true) return // screen on - leave the keys alone
-            Log.d("TAPWAK", "Volume key while screen off - waking")
+            TapLog.d("TAPWAK", "Volume key while screen off - waking")
             onLiftDetected()
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification())
-        Log.d("TAPWAK", "Service started action=${intent?.action}")
+        TapLog.d("TAPWAK", "Service started action=${intent?.action}")
 
         // An external trigger (accessibility service / UI test) must not depend
         // on this service having been alive at the moment of the key press.
@@ -118,17 +118,17 @@ class WakeService : Service() {
                 return START_STICKY
             }
             ACTION_SIMULATE_LIFT -> {
-                Log.d("TAPWAK", "Simulated lift received")
+                TapLog.d("TAPWAK", "Simulated lift received")
                 onLiftDetected()
                 return START_STICKY
             }
             ACTION_SIMULATE_SHAKE -> {
-                Log.d("TAPWAK", "Simulated shake received")
+                TapLog.d("TAPWAK", "Simulated shake received")
                 onShakeDetected()
                 return START_STICKY
             }
             ACTION_SIMULATE_AIR_WAVE -> {
-                Log.d("TAPWAK", "Simulated air wave received")
+                TapLog.d("TAPWAK", "Simulated air wave received")
                 onAirWaveDetected()
                 return START_STICKY
             }
@@ -151,7 +151,7 @@ class WakeService : Service() {
             })
                 simulateRegistered = true
             } catch (e: SecurityException) {
-                Log.w("TAPWAK", "Cannot register simulate receiver", e)
+                TapLog.w("TAPWAK", "Cannot register simulate receiver", e)
             }
         }
         if (!volumeRegistered) {
@@ -159,7 +159,7 @@ class WakeService : Service() {
                 registerReceiver(volumeReceiver, IntentFilter(VOLUME_CHANGED_ACTION))
                 volumeRegistered = true
             } catch (e: SecurityException) {
-                Log.w("TAPWAK", "Cannot register volume receiver", e)
+                TapLog.w("TAPWAK", "Cannot register volume receiver", e)
             }
         }
         startWatchdog()
@@ -222,7 +222,7 @@ class WakeService : Service() {
             append(", air=").append(Prefs.isAirWaveEnabled(context))
             append(", canOverlay=").append(Settings.canDrawOverlays(context))
         }
-        Log.d("TAPWAK", logging)
+        TapLog.d("TAPWAK", logging)
 
         if (!Prefs.isEnabled(context)) return
         if (Prefs.isChargingOnly(context) && !isCharging(context)) return
@@ -245,7 +245,7 @@ class WakeService : Service() {
                 liftEngine?.sensitivityDegrees = Prefs.getLiftSensitivity(context)
                 liftEngine?.start()
                 liftEngine?.arm()
-                Log.d("TAPWAK", "Armed raise-to-wake - overlay waits for the raise")
+                TapLog.d("TAPWAK", "Armed raise-to-wake - overlay waits for the raise")
             }
             if (shake) {
                 shakeEngine?.sensitivity = Prefs.getShakeSensitivity(context)
@@ -259,7 +259,7 @@ class WakeService : Service() {
             }
             if (keys) {
                 volumeWakeSession?.activate()
-                Log.d("TAPWAK", "Volume/headset watch also active")
+                TapLog.d("TAPWAK", "Volume/headset watch also active")
             }
             return
         }
@@ -267,7 +267,7 @@ class WakeService : Service() {
         // Tap mode needs no wake lock: the overlay window itself turns the
         // screen back on and holds it while it is visible.
         ignoreNextScreenOn = true
-        Log.d("TAPWAK", "Screen off - launching wake overlay")
+        TapLog.d("TAPWAK", "Screen off - launching wake overlay")
         val intent = Intent(context, OverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -296,7 +296,7 @@ class WakeService : Service() {
         }
         val glow = Prefs.getLiftBrightness(context)
         ignoreNextScreenOn = true
-        Log.d("TAPWAK", "$source detected - showing wake overlay at glow=$glow")
+        TapLog.d("TAPWAK", "$source detected - showing wake overlay at glow=$glow")
         val intent = Intent(context, OverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -322,7 +322,7 @@ class WakeService : Service() {
     /** Wakes from a source that can run even if this service was killed. */
     private fun onExternalWake(source: String) {
         if (!Prefs.isEnabled(this) || !Settings.canDrawOverlays(this)) {
-            Log.w("TAPWAK", "External wake blocked: enabled=${Prefs.isEnabled(this)} overlay=${Settings.canDrawOverlays(this)}")
+            TapLog.w("TAPWAK", "External wake blocked: enabled=${Prefs.isEnabled(this)} overlay=${Settings.canDrawOverlays(this)}")
             return
         }
         liftArmed = false
@@ -332,7 +332,7 @@ class WakeService : Service() {
         airWaveEngine?.disarm()
         ignoreNextScreenOn = true
         val glow = Prefs.getLiftBrightness(this)
-        Log.d("TAPWAK", "External wake ($source) - showing wake overlay at glow=$glow")
+        TapLog.d("TAPWAK", "External wake ($source) - showing wake overlay at glow=$glow")
         val intent = Intent(this, OverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -377,7 +377,7 @@ class WakeService : Service() {
             setReferenceCounted(false)
             acquire(KEEPALIVE_WINDOW_MS)
         }
-        Log.d("TAPWAK", "Partial wake lock acquired - CPU stays up for the accelerometer")
+        TapLog.d("TAPWAK", "Partial wake lock acquired - CPU stays up for the accelerometer")
     }
 
     private fun scheduleKeepAliveRefresh() {
@@ -409,13 +409,17 @@ class WakeService : Service() {
         if (watchdogRunnable != null) return
         val runnable = object : Runnable {
             override fun run() {
-                val off = VolumeWakeSession.screenIsOff(this@WakeService)
-                if (off && (Prefs.isVolumeWakeEnabled(this@WakeService) ||
-                        Prefs.isMediaButtonWakeEnabled(this@WakeService))
-                ) {
-                    volumeWakeSession?.activate()
-                    acquireKeepAwake()
-                    scheduleKeepAliveRefresh()
+                val ctx = this@WakeService
+                if (VolumeWakeSession.screenIsOff(ctx)) {
+                    val keys = Prefs.isVolumeWakeEnabled(ctx) || Prefs.isMediaButtonWakeEnabled(ctx)
+                    val gestures = keys || Prefs.isLiftEnabled(ctx) ||
+                        Prefs.isShakeEnabled(ctx) || Prefs.isAirWaveEnabled(ctx)
+                    if (gestures) {
+                        // Re-arm only what is missing; do not tear down and rebuild a live session.
+                        if (keys && volumeWakeSession?.isActive() != true) volumeWakeSession?.activate()
+                        if (keepAwakeLock?.isHeld != true) acquireKeepAwake()
+                        if (keepAliveRunnable == null && liftArmed) scheduleKeepAliveRefresh()
+                    }
                 }
                 watchdogHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
             }

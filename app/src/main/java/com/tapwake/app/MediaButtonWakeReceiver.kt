@@ -21,7 +21,7 @@ class MediaButtonWakeReceiver : BroadcastReceiver() {
             key.keyCode != KeyEvent.KEYCODE_HEADSETHOOK
         ) return
 
-        Log.d("TAPWAK", "Media button via broadcast - waking")
+        TapLog.d("TAPWAK", "Media button via broadcast - waking")
         WakeService.wakeFromExternal(context, "media button")
     }
 }

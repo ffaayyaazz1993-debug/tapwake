@@ -71,13 +71,13 @@ class AirWaveEngine(
 
     fun start() {
         val sensor = proximity ?: run {
-            Log.w("TAPWAK", "No proximity sensor - air wave unavailable")
+            TapLog.w("TAPWAK", "No proximity sensor - air wave unavailable")
             return
         }
         if (!listening) {
-            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 200_000)
             listening = true
-            Log.d(
+            TapLog.d(
                 "TAPWAK",
                 "Proximity listener registered: name=${sensor.name} wakeUp=${sensor.isWakeUpSensor} maxRange=$maxRange"
             )
@@ -97,7 +97,7 @@ class AirWaveEngine(
         reset()
         AirWaveDebug.reset()
         loggedFirstEvent = false
-        Log.d(
+        TapLog.d(
             "TAPWAK",
             "Air wave armed: sensitivity=${sensitivity.toInt()} threshold=${nearThreshold()} passes=${requiredPasses()}"
         )
@@ -143,7 +143,7 @@ class AirWaveEngine(
         AirWaveDebug.lastEventAt = now
         if (!loggedFirstEvent) {
             loggedFirstEvent = true
-            Log.d("TAPWAK", "Proximity first event: value=$value threshold=${nearThreshold()} near=$near")
+            TapLog.d("TAPWAK", "Proximity first event: value=$value threshold=${nearThreshold()} near=$near")
         }
 
         if (!armed) return
@@ -153,11 +153,11 @@ class AirWaveEngine(
                 if (now - lastFarAt < FAR_STABLE_MS) return
                 nearStart = now
                 wasNear = true
-                Log.d("TAPWAK", "Proximity NEAR value=$value")
+                TapLog.d("TAPWAK", "Proximity NEAR value=$value")
             }
             if (now - nearStart > MAX_COVER_MS) {
                 // Covered continuously: pocket, face-down, or under a pillow.
-                Log.d("TAPWAK", "Proximity long cover ignored")
+                TapLog.d("TAPWAK", "Proximity long cover ignored")
                 reset()
             }
             return
@@ -167,7 +167,7 @@ class AirWaveEngine(
         val duration = now - nearStart
         wasNear = false
         lastFarAt = now
-        Log.d("TAPWAK", "Proximity FAR value=$value duration=${duration}ms")
+        TapLog.d("TAPWAK", "Proximity FAR value=$value duration=${duration}ms")
         if (duration < minNearMs() || duration > maxNearMs()) return
         if (now - lastPassAt < PASS_GAP_MS) return
 
@@ -184,7 +184,7 @@ class AirWaveEngine(
         reset()
         lastWaveAt = now
         armed = false
-        Log.d("TAPWAK", "Air wave detected")
+        TapLog.d("TAPWAK", "Air wave detected")
         onWave()
     }
 

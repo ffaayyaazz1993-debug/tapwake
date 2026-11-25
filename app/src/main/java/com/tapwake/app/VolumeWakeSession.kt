@@ -66,25 +66,25 @@ class VolumeWakeSession(
                     track.write(buffer, 0, buffer.size)
                     track.play()
                     silentTrack = track
-                    Log.d("TAPWAK", "Silent media track playing")
+                    TapLog.d("TAPWAK", "Silent media track playing")
                 } else {
                     track.release()
-                    Log.w("TAPWAK", "Silent media track unavailable (state=${track.state}) - session still active")
+                    TapLog.w("TAPWAK", "Silent media track unavailable (state=${track.state}) - session still active")
                 }
             } catch (e: Exception) {
-                Log.w("TAPWAK", "Silent media track failed - session still active", e)
+                TapLog.w("TAPWAK", "Silent media track failed - session still active", e)
             }
 
             val provider = object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 1, 0) {
                 override fun onAdjustVolume(direction: Int) {
                     if (direction == AudioManager.ADJUST_SAME) return
-                    Log.d("TAPWAK", "Volume key via media session direction=$direction")
+                    TapLog.d("TAPWAK", "Volume key via media session direction=$direction")
                     onWake("volume")
                     setCurrentVolume(0)
                 }
 
                 override fun onSetVolumeTo(volume: Int) {
-                    Log.d("TAPWAK", "Volume set via media session value=$volume")
+                    TapLog.d("TAPWAK", "Volume set via media session value=$volume")
                     onWake("volume")
                     setCurrentVolume(0)
                 }
@@ -98,7 +98,7 @@ class VolumeWakeSession(
                             (key.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE ||
                                 key.keyCode == KeyEvent.KEYCODE_HEADSETHOOK)
                         ) {
-                            Log.d("TAPWAK", "Headset media button via media session")
+                            TapLog.d("TAPWAK", "Headset media button via media session")
                             onWake("media button")
                             return true
                         }
@@ -114,9 +114,9 @@ class VolumeWakeSession(
                 isActive = true
             }
             active = true
-            Log.d("TAPWAK", "Volume media session active (screen off)")
+            TapLog.d("TAPWAK", "Volume media session active (screen off)")
         } catch (e: Exception) {
-            Log.w("TAPWAK", "Cannot start volume media session", e)
+            TapLog.w("TAPWAK", "Cannot start volume media session", e)
             deactivate()
         }
     }
@@ -132,7 +132,7 @@ class VolumeWakeSession(
                 it.release()
             }
         } catch (e: Exception) {
-            Log.w("TAPWAK", "Error releasing volume media session", e)
+            TapLog.w("TAPWAK", "Error releasing volume media session", e)
         } finally {
             session = null
             silentTrack = null

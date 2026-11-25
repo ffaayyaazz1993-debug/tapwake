@@ -56,13 +56,13 @@ class LiftWakeEngine(
 
     fun start() {
         val sensor = accelerometer ?: run {
-            Log.w("TAPWAK", "No accelerometer - pick up to wake unavailable")
+            TapLog.w("TAPWAK", "No accelerometer - pick up to wake unavailable")
             return
         }
         if (!listening) {
-            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI, 400_000)
             listening = true
-            Log.d("TAPWAK", "Accelerometer listener registered")
+            TapLog.d("TAPWAK", "Accelerometer listener registered")
         }
     }
 
@@ -77,7 +77,7 @@ class LiftWakeEngine(
     fun arm() {
         armed = true
         resetState()
-        Log.d("TAPWAK", "Pickup watcher armed (sensitivity=${sensitivityDegrees} deg)")
+        TapLog.d("TAPWAK", "Pickup watcher armed (sensitivity=${sensitivityDegrees} deg)")
     }
 
     fun disarm() {
@@ -156,7 +156,7 @@ class LiftWakeEngine(
 
         lastLiftAt = now
         armed = false
-        Log.d(
+        TapLog.d(
             "TAPWAK",
             "Pickup detected: $angle deg from rest $fromAngle deg (rest ${restDwell}ms, rise ${riseDuration}ms, rate ${rate.toInt()} deg/s)"
         )

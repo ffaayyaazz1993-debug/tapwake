@@ -42,13 +42,13 @@ class ShakeWakeEngine(
 
     fun start() {
         val sensor = accelerometer ?: run {
-            Log.w("TAPWAK", "No accelerometer - shake to wake unavailable")
+            TapLog.w("TAPWAK", "No accelerometer - shake to wake unavailable")
             return
         }
         if (!listening) {
-            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI, 400_000)
             listening = true
-            Log.d("TAPWAK", "Shake accelerometer listener registered")
+            TapLog.d("TAPWAK", "Shake accelerometer listener registered")
         }
     }
 
@@ -63,7 +63,7 @@ class ShakeWakeEngine(
     fun arm() {
         armed = true
         reset()
-        Log.d("TAPWAK", "Shake watcher armed (sensitivity=${sensitivity.toInt()})")
+        TapLog.d("TAPWAK", "Shake watcher armed (sensitivity=${sensitivity.toInt()})")
     }
 
     fun disarm() {
@@ -111,7 +111,7 @@ class ShakeWakeEngine(
             peaks = 0
         }
         peaks++
-        Log.d("TAPWAK", "Shake peak ${peaks} linear=${linear} threshold=${threshold}")
+        TapLog.d("TAPWAK", "Shake peak ${peaks} linear=${linear} threshold=${threshold}")
 
         if (peaks < REQUIRED_PEAKS) return
         if (now - lastShakeAt < DEBOUNCE_MS) return
@@ -120,7 +120,7 @@ class ShakeWakeEngine(
         peaks = 0
         lastShakeAt = now
         armed = false
-        Log.d("TAPWAK", "Shake detected (sensitivity=${sensitivity.toInt()})")
+        TapLog.d("TAPWAK", "Shake detected (sensitivity=${sensitivity.toInt()})")
         onShake()
     }
 

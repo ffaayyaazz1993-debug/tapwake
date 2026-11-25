@@ -13,7 +13,7 @@ class ChargerWakeReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_POWER_CONNECTED) return
         if (!Prefs.isEnabled(context) || !Prefs.isChargerWakeEnabled(context)) return
         if (!Settings.canDrawOverlays(context)) return
-        Log.d("TAPWAK", "Charger connected - waking")
+        TapLog.d("TAPWAK", "Charger connected - waking")
         WakeService.wakeFromExternal(context, "charger")
     }
 }

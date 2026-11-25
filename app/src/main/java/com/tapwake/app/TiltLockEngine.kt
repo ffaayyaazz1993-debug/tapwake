@@ -46,11 +46,11 @@ class TiltLockEngine(
 
     fun start() {
         val sensor = accelerometer ?: run {
-            Log.w("TAPWAK", "No accelerometer - lean back to lock unavailable")
+            TapLog.w("TAPWAK", "No accelerometer - lean back to lock unavailable")
             return
         }
         if (!listening) {
-            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI, 400_000)
             listening = true
         }
         resetState()
@@ -106,7 +106,7 @@ class TiltLockEngine(
                 lastLockAt = now
                 wasUpright = false
                 belowSince = 0L
-                Log.d("TAPWAK", "Lean-back lock: tilt $tilt deg (past $lockAngleDegrees deg from upright)")
+                TapLog.d("TAPWAK", "Lean-back lock: tilt $tilt deg (past $lockAngleDegrees deg from upright)")
                 onLock()
             }
         } else {

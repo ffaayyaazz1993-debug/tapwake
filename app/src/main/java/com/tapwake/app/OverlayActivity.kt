@@ -31,11 +31,11 @@ class OverlayActivity : ComponentActivity() {
         val brightness = intent?.getFloatExtra(EXTRA_WAKE_BRIGHTNESS, BRIGHTNESS_ASLEEP) ?: BRIGHTNESS_ASLEEP
         applyBrightness(brightness)
 
-        Log.d("TAPWAK", "Overlay shown - waiting for double tap (brightness=$brightness)")
+        TapLog.d("TAPWAK", "Overlay shown - waiting for double tap (brightness=$brightness)")
 
         val gestureListener = object : GestureDetector.SimpleOnGestureListener() {
             override fun onDoubleTap(event: MotionEvent): Boolean {
-                Log.d("TAPWAK", "Double tap detected - waking screen")
+                TapLog.d("TAPWAK", "Double tap detected - waking screen")
                 wake()
                 return true
             }
