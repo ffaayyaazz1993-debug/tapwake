@@ -41,7 +41,12 @@ object Prefs {
         prefs(context).edit().putBoolean(KEY_LIFT_ENABLED, value).apply()
     }
 
-    /** Wake brightness used when the phone is raised from flat. 0.03..0.30. */
+    /**
+     * Brightness of the double-tap listening screen, 0.03..0.30. Gesture,
+     * key and charger wakes no longer use it - they hand the user straight to
+     * the real screen at normal brightness. The key keeps its old name so
+     * existing saved values survive.
+     */
     fun getLiftBrightness(context: Context): Float =
         prefs(context).getFloat(KEY_LIFT_BRIGHTNESS, 0.10f)
 

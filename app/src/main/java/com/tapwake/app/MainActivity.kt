@@ -146,7 +146,7 @@ private fun HomeScreen(canOverlay: Boolean, volumeAccessEnabled: Boolean) {
 
         ToggleRow(
             title = "Raise to wake",
-            subtitle = "Screen wakes at a dim glow when you raise the phone from flat",
+            subtitle = "The screen wakes directly — no black screen, no glow. The real lock screen appears",
             checked = liftEnabled,
             onChange = { value ->
                 liftEnabled = value
@@ -162,7 +162,7 @@ private fun HomeScreen(canOverlay: Boolean, volumeAccessEnabled: Boolean) {
                     .padding(vertical = 8.dp)
             ) {
                 Text(
-                    "Wake glow: ${(liftBrightness * 100).roundToInt()}%",
+                    "Tap screen brightness: ${(liftBrightness * 100).roundToInt()}%",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 Slider(
@@ -199,7 +199,7 @@ private fun HomeScreen(canOverlay: Boolean, volumeAccessEnabled: Boolean) {
 
         ToggleRow(
             title = "Volume keys to wake",
-            subtitle = "Pressing volume up or down lights the screen at the Wake glow level",
+            subtitle = "Pressing volume up or down lights the screen directly, at normal brightness",
             checked = volumeWake,
             onChange = { value ->
                 volumeWake = value
@@ -210,7 +210,7 @@ private fun HomeScreen(canOverlay: Boolean, volumeAccessEnabled: Boolean) {
 
         ToggleRow(
             title = "Shake to wake",
-            subtitle = "Shake the phone while the screen is off to light it at the Wake glow level",
+            subtitle = "Shake the phone while the screen is off to light it directly, at normal brightness",
             checked = shakeWake,
             onChange = { value ->
                 shakeWake = value
@@ -456,21 +456,24 @@ private fun HomeScreen(canOverlay: Boolean, volumeAccessEnabled: Boolean) {
         Spacer(Modifier.height(8.dp))
         Text(
             "Tap mode: when the screen goes off, TapWake shows a black screen that is awake " +
-                "at near-zero brightness so the digitizer can see your double tap. The display " +
-                "pipeline has to stay active for that - the cost no app can avoid; firmware " +
-                "double-tap-to-wake is cheaper because the touch controller does it with the " +
-                "processor asleep.\n\n" +
-                "Raise mode: only the accelerometer listens. The screen wakes at the glow you " +
-                "set once the phone tilts past the sensitivity angle, which costs far less than " +
-                "keeping the display lit.\n\n" +
+                "at near-zero brightness so the digitizer can see your double tap. That black " +
+                "screen is the price of tap-to-wake - a tap has to land on something awake, " +
+                "and nothing awake is invisible. The tap-screen brightness slider sets how " +
+                "dark it is; the display pipeline has to stay active for it, the cost no app " +
+                "can avoid; firmware double-tap-to-wake is cheaper because the touch controller " +
+                "does it with the processor asleep.\n\n" +
+                "Raise mode: only the accelerometer listens. Once the phone tilts past the " +
+                "sensitivity angle, the screen wakes straight to your real lock screen or " +
+                "home - no black screen, no glow - which costs far less than keeping the " +
+                "display lit.\n\n" +
                 "Shake: the accelerometer watches for a deliberate shake at your chosen " +
                 "sensitivity.\n\n" +
                 "Air wave: the proximity sensor sees a hand pass over the phone. Low " +
                 "sensitivity needs two waves; high sensitivity accepts one. A long cover " +
                 "is ignored, so a pocket or pillow will not wake it.\n\n" +
                 "Headset and charger wake use system broadcasts.\n\n" +
-                "Volume keys: when enabled, volume up or down lights the screen while it is " +
-                "off, at the same glow level. Headset and charger wake use system broadcasts " +
+                "Volume keys: when enabled, volume up or down lights the screen directly, at " +
+                "normal brightness. Headset and charger wake use system broadcasts " +
                 "and need no accessibility service.\n\n" +
                 "With 'Only while charging' on, the watcher switches itself off whenever the " +
                 "phone is unplugged, so everyday use costs nothing.",

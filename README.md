@@ -4,14 +4,15 @@ Android utility for waking the screen without the power button.
 
 ## Features
 
-- Double-tap to wake using a near-black overlay
+- Double-tap to wake using a near-black overlay, with a tap-screen brightness slider
 - Raise to wake with a 5–45 degree sensitivity slider
 - Shake to wake with a 1–10 sensitivity slider
 - Air wave to wake using the proximity sensor
 - Volume keys to wake via a MediaSession remote volume provider
 - Headset play/pause button to wake
 - Charger connection to wake
-- Wake glow brightness control
+- Every non-tap trigger (raise, shake, wave, volume, headset, charger) hands the screen
+  straight to the real lock screen or home — no black surface to push away
 - "Only while charging" watchdog gate
 - Start after reboot and app update
 

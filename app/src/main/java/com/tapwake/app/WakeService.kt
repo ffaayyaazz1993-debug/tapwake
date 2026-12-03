@@ -265,7 +265,8 @@ class WakeService : Service() {
         }
 
         // Tap mode needs no wake lock: the overlay window itself turns the
-        // screen back on and holds it while it is visible.
+        // screen back on and holds it while it is visible. Only this path shows
+        // the black listener - a tap has to land on something awake.
         ignoreNextScreenOn = true
         TapLog.d("TAPWAK", "Screen off - launching wake overlay")
         val intent = Intent(context, OverlayActivity::class.java).apply {
@@ -275,7 +276,9 @@ class WakeService : Service() {
                     Intent.FLAG_ACTIVITY_NO_ANIMATION or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
-            putExtra(OverlayActivity.EXTRA_WAKE_BRIGHTNESS, BRIGHTNESS_DARK)
+            // Only the tap path has a dim phase; the slider sets how dark it is.
+            putExtra(OverlayActivity.EXTRA_WAKE_BRIGHTNESS, Prefs.getLiftBrightness(context))
+            putExtra(OverlayActivity.EXTRA_WAKE_MODE, OverlayActivity.MODE_TAP)
         }
         runCatching { context.startActivity(intent) }
     }
@@ -294,9 +297,11 @@ class WakeService : Service() {
             airWaveEngine?.stop()
             return
         }
-        val glow = Prefs.getLiftBrightness(context)
         ignoreNextScreenOn = true
-        TapLog.d("TAPWAK", "$source detected - showing wake overlay at glow=$glow")
+        // The trigger already proved intent, so there is no black listener here:
+        // the window is transparent and hands the user straight to the real
+        // lock screen (home for a non-secure lock).
+        TapLog.d("TAPWAK", "$source detected - waking the screen directly")
         val intent = Intent(context, OverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -304,7 +309,7 @@ class WakeService : Service() {
                     Intent.FLAG_ACTIVITY_NO_ANIMATION or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
-            putExtra(OverlayActivity.EXTRA_WAKE_BRIGHTNESS, glow)
+            putExtra(OverlayActivity.EXTRA_WAKE_MODE, OverlayActivity.MODE_DIRECT)
         }
         runCatching { context.startActivity(intent) }
     }
@@ -331,8 +336,9 @@ class WakeService : Service() {
         shakeEngine?.disarm()
         airWaveEngine?.disarm()
         ignoreNextScreenOn = true
-        val glow = Prefs.getLiftBrightness(this)
-        TapLog.d("TAPWAK", "External wake ($source) - showing wake overlay at glow=$glow")
+        // Same as the gesture paths above: the trigger already fired, so the
+        // window is transparent and the user goes straight to the real screen.
+        TapLog.d("TAPWAK", "External wake ($source) - waking the screen directly")
         val intent = Intent(this, OverlayActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -340,7 +346,7 @@ class WakeService : Service() {
                     Intent.FLAG_ACTIVITY_NO_ANIMATION or
                     Intent.FLAG_ACTIVITY_SINGLE_TOP
             )
-            putExtra(OverlayActivity.EXTRA_WAKE_BRIGHTNESS, glow)
+            putExtra(OverlayActivity.EXTRA_WAKE_MODE, OverlayActivity.MODE_DIRECT)
         }
         runCatching { startActivity(intent) }
     }
@@ -469,9 +475,6 @@ class WakeService : Service() {
         /** Wake triggered outside the service (accessibility service / UI test). */
         const val ACTION_WAKE_EXTERNAL = "com.tapwake.app.action.WAKE_EXTERNAL"
         const val EXTRA_WAKE_SOURCE = "tapwake.wake_source"
-
-        /** Brightness used by the classic double-tap path: near-black but addressable. */
-        private const val BRIGHTNESS_DARK = 0.03f
 
         /** System broadcast sent on every volume step. */
         private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
