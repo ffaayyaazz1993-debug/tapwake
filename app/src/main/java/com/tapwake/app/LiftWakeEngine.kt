@@ -46,8 +46,10 @@ class LiftWakeEngine(
     private var gravity = FloatArray(3)
     private var gravityReady = false
     private var restSince = 0L
-    private var restAngle = 0f
     private var leftRestAt = 0L
+    private var moveMinAngle = Float.MAX_VALUE
+    private var minAngleAt = 0L
+    private var flatMoveSince = 0L
     private var lastLiftAt = 0L
 
     /** Degrees of tilt away from flat required to fire. Set by the user. */
@@ -71,7 +73,7 @@ class LiftWakeEngine(
             sensorManager?.unregisterListener(this)
             listening = false
         }
-        resetState()
+        disarm()
     }
 
     fun arm() {
@@ -88,7 +90,8 @@ class LiftWakeEngine(
     private fun resetState() {
         restSince = 0L
         leftRestAt = 0L
-        restAngle = 0f
+        moveMinAngle = Float.MAX_VALUE
+        flatMoveSince = 0L
         gravityReady = false
     }
 
@@ -121,33 +124,63 @@ class LiftWakeEngine(
         val now = SystemClock.elapsedRealtime()
 
         if (linear < STILL_THRESHOLD) {
+            // Flat slide / straight-up lift that has come to rest again -> horizontal wake
+            if (flatMoveSince != 0L && now - flatMoveSince >= FLAT_MOVE_MIN_MS) {
+                fireFlatWake(now)
+                return
+            }
+            flatMoveSince = 0L
             // Stationary at ANY angle: a rest, not necessarily flat.
             if (restSince == 0L) restSince = now
-            restAngle = angle
             leftRestAt = 0L
             return
         }
 
         // Moving. Without a prior rest this is not a pickup.
         if (restSince == 0L) return
-        if (leftRestAt == 0L) leftRestAt = now
+        if (leftRestAt == 0L) {
+            leftRestAt = now
+            moveMinAngle = angle
+            minAngleAt = now
+        }
+        if (angle < moveMinAngle) {
+            moveMinAngle = angle
+            minAngleAt = now
+        }
 
-        val movedUpright = angle > restAngle + UPRIGHT_EPSILON
+        // Track a flat (near-zero tilt) horizontal move: slide or straight-up lift
+        val isFlat = angle < FLAT_ANGLE_MAX
+        val isHardMove = linear >= HORIZONTAL_LINEAR_FLOOR
+        if (isFlat && isHardMove && flatMoveSince == 0L) flatMoveSince = now
+        if (!isFlat) flatMoveSince = 0L   // tilted up - cancel flat gesture, tilt path handles it
+
+        // Tilt wake: pitch or roll lift past the sensitivity angle
+        val movedUpright = angle > moveMinAngle + UPRIGHT_EPSILON
         val reachedThreshold = angle >= sensitivityDegrees
-        if (!(movedUpright && reachedThreshold)) {
-            if (now - leftRestAt > LIFT_WINDOW_MS) {
-                restSince = 0L
-                leftRestAt = 0L
-            }
+        if (movedUpright && reachedThreshold) {
+            fireTiltWake(now, angle)
             return
         }
 
+        // Lift window expired: nothing fired
+        if (now - leftRestAt > LIFT_WINDOW_MS) {
+            restSince = 0L
+            leftRestAt = 0L
+            moveMinAngle = Float.MAX_VALUE
+            flatMoveSince = 0L
+        }
+    }
+
+    private fun fireTiltWake(now: Long, angle: Float) {
         val restDwell = leftRestAt - restSince
         val riseDuration = now - leftRestAt
-        val rate = if (riseDuration > 0) (angle - restAngle) / (riseDuration / 1000f) else Float.MAX_VALUE
-        val fromAngle = restAngle
+        val riseSinceMin = now - minAngleAt
+        val rate = if (riseSinceMin > 0) (angle - moveMinAngle) / (riseSinceMin / 1000f) else Float.MAX_VALUE
+        val fromAngle = moveMinAngle
         restSince = 0L
         leftRestAt = 0L
+        moveMinAngle = Float.MAX_VALUE
+        flatMoveSince = 0L
 
         if (restDwell < REST_DWELL_MS) return          // never really set down
         if (riseDuration > LIFT_WINDOW_MS) return      // too slow to be a pickup
@@ -158,7 +191,27 @@ class LiftWakeEngine(
         armed = false
         TapLog.d(
             "TAPWAK",
-            "Pickup detected: $angle deg from rest $fromAngle deg (rest ${restDwell}ms, rise ${riseDuration}ms, rate ${rate.toInt()} deg/s)"
+            "Pickup detected (tilt): $angle deg from rest $fromAngle deg (rest ${restDwell}ms, rise ${riseDuration}ms, rate ${rate.toInt()} deg/s)"
+        )
+        onLift()
+    }
+
+    private fun fireFlatWake(now: Long) {
+        val flatHeld = now - flatMoveSince
+        val restDwell = leftRestAt - restSince
+        restSince = 0L
+        leftRestAt = 0L
+        moveMinAngle = Float.MAX_VALUE
+        flatMoveSince = 0L
+
+        if (restDwell < REST_DWELL_MS) return          // phone wasn't really set down
+        if (now - lastLiftAt < DEBOUNCE_MS) return
+
+        lastLiftAt = now
+        armed = false
+        TapLog.d(
+            "TAPWAK",
+            "Pickup detected (flat/horizontal): rest ${restDwell}ms, flat-move ${flatHeld}ms"
         )
         onLift()
     }
@@ -168,8 +221,18 @@ class LiftWakeEngine(
         private const val STILL_THRESHOLD = 0.5f      // m/s^2 linear below this = at rest
         private const val UPRIGHT_EPSILON = 2f        // must tilt at least this much more upright
         private const val REST_DWELL_MS = 300L
-        private const val LIFT_WINDOW_MS = 800L
-        private const val MIN_LIFT_RATE = 25f         // deg/s - fast pickup, not a slow lean
+        // Tuned for battery + false-positive rejection:
+        //   - shorter lift window: fast cycle, slow drifts/leans expire sooner
+        //   - tighter flat zone: tilted pocket bumps no longer count as flat
+        //   - higher linear floor: walking micro-bumps rarely sustain this
+        //   - longer flat-move hold: step transients (~100-150 ms) are rejected,
+        //     deliberate slides/lifts hold longer
+        //   - higher lift rate: slow pocket creep is not a pickup
+        private const val LIFT_WINDOW_MS = 600L
+        private const val FLAT_ANGLE_MAX = 12f      // degrees: phone treated as flat
+        private const val HORIZONTAL_LINEAR_FLOOR = 0.9f  // m/s^2 deliberate flat move
+        private const val FLAT_MOVE_MIN_MS = 250L   // min flat-move duration before settle counts
+        private const val MIN_LIFT_RATE = 30f         // deg/s - fast pickup, not a slow lean
         private const val DEBOUNCE_MS = 2_000L
 
         const val MIN_SENSITIVITY_DEGREES = 5f
