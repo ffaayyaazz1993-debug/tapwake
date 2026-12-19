@@ -27,9 +27,28 @@ import kotlin.math.sqrt
  *  2. Phone starts moving -> record leftRestAt (the pickup began).
  *  3. It tilts further upright than the rest angle AND reaches the user's
  *     sensitivity, quickly and with a fast enough angular rate -> fire once.
+ *  4. A flat (near-zero tilt), deliberate horizontal slide that comes to rest
+ *     again -> horizontal wake.
  *
  * Guards: a minimum rest dwell (was actually set down), a short rise window and
- * a minimum angular rate (a fast pickup, not a slow lean), and a debounce.
+ * a minimum angular rate (a fast pickup, not a slow lean), a debounce, plus the
+ * edge-case guards below.
+ *
+ * Edge-case robustness:
+ *  * magnitude < 0.5f / garbage samples: raw-magnitude validity gate; sustained
+ *    invalid samples (freefall) abort any in-flight gesture instead of letting
+ *    a stale frozen gravity vector fake a tilt after the drop.
+ *  * sensor discontinuities (spikes): single-sample linear jumps vs the frozen
+ *    gravity vector are skipped without touching state.
+ *  * rapid tilt transitions: tilting away then back to flat mid-gesture aborts
+ *    the tilt attempt; a mid-lift dip of 10+ degrees aborts too.
+ *  * partial slides that cancel mid-motion: flat moves shorter than
+ *    FLAT_MOVE_MIN_MS are discarded on settle; tilting up cancels flat tracking.
+ *  * concurrent tilt + flat: flat tracking is cancelled the moment the phone
+ *    tilts up (>= FLAT_ANGLE_MAX); tilt and flat paths keep independent debounces.
+ *  * no wake during walking / pocket: rest orientation must stay within
+ *    REST_ANGLE_DRIFT_MAX while dwell accumulates, and sustained motion without
+ *    a settle aborts the gesture (GESTURE_MOTION_CAP_MS).
  */
 class LiftWakeEngine(
     context: Context,
@@ -43,14 +62,28 @@ class LiftWakeEngine(
 
     private var listening = false
     private var armed = false
-    private var gravity = FloatArray(3)
+    private val gravity = FloatArray(3)
     private var gravityReady = false
+
+    /* Rest tracking */
     private var restSince = 0L
-    private var leftRestAt = 0L
+    private var restAngle = 0f               // orientation when rest began (drift guard)
+    private var leftRestAt = 0L              // moment the phone left its rest pose
     private var moveMinAngle = Float.MAX_VALUE
     private var minAngleAt = 0L
+    private var movePeakAngle = 0f           // highest tilt reached in this gesture
+    private var tiltedAway = false           // true once the gesture left the flat band
+    private var lastStillAt = 0L             // last sample below STILL_THRESHOLD
+
+    /* Flat (horizontal) move tracking */
     private var flatMoveSince = 0L
-    private var lastLiftAt = 0L
+
+    /* Debounce - separate per path so neither path suppresses the other */
+    private var lastTiltWakeAt = 0L
+    private var lastFlatWakeAt = 0L
+
+    /* Sample hygiene */
+    private var invalidStreak = 0
 
     /** Degrees of tilt away from flat required to fire. Set by the user. */
     var sensitivityDegrees: Float = DEFAULT_SENSITIVITY_DEGREES
@@ -89,10 +122,31 @@ class LiftWakeEngine(
 
     private fun resetState() {
         restSince = 0L
+        restAngle = 0f
         leftRestAt = 0L
         moveMinAngle = Float.MAX_VALUE
+        minAngleAt = 0L
+        movePeakAngle = 0f
+        tiltedAway = false
         flatMoveSince = 0L
+        lastStillAt = 0L
         gravityReady = false
+        invalidStreak = 0
+        TapLog.d("TAPWAK", "Watcher state reset")
+    }
+
+    /** Abort an in-flight gesture. keepRest preserves the last valid rest pose. */
+    private fun abortGesture(keepRest: Boolean) {
+        leftRestAt = 0L
+        moveMinAngle = Float.MAX_VALUE
+        minAngleAt = 0L
+        movePeakAngle = 0f
+        tiltedAway = false
+        flatMoveSince = 0L
+        if (!keepRest) {
+            restSince = 0L
+            restAngle = 0f
+        }
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -101,6 +155,32 @@ class LiftWakeEngine(
         if (!armed || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
 
         val raw = event.values
+        val now = SystemClock.elapsedRealtime()
+
+        /* ---------- sample hygiene: garbage / freefall / discontinuities ---------- */
+        val rawMag = sqrt(raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2])
+        val linearPrev = if (gravityReady) {
+            val dx = raw[0] - gravity[0]
+            val dy = raw[1] - gravity[1]
+            val dz = raw[2] - gravity[2]
+            sqrt(dx * dx + dy * dy + dz * dz)
+        } else 0f
+        val invalid =
+            rawMag < MAGNITUDE_MIN || rawMag > MAGNITUDE_MAX || linearPrev > SPIKE_LINEAR_CEIL
+
+        if (invalid) {
+            invalidStreak++
+            if (invalidStreak >= INVALID_STREAK_MAX) {
+                // Sustained garbage or freefall: kill any in-flight gesture so a
+                // stale gravity vector cannot fabricate a tilt when motion returns.
+                abortGesture(keepRest = true)
+                TapLog.w("TAPWAK", "Invalid sensor samples (streak=$invalidStreak) - gesture aborted")
+            }
+            return // gravity frozen; nothing else touched
+        }
+        invalidStreak = 0
+
+        /* Gravity low-pass (only from plausible samples) */
         if (!gravityReady) {
             System.arraycopy(raw, 0, gravity, 0, 3)
             gravityReady = true
@@ -111,41 +191,77 @@ class LiftWakeEngine(
         }
 
         val magnitude = sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2])
-        if (magnitude < 0.5f) return
-
         val tiltRatio = (gravity[2] / magnitude).coerceIn(-1f, 1f)
-        val angle = Math.toDegrees(acos(abs(tiltRatio)).toDouble()).toFloat()
+        val angle = Math.toDegrees(acos(abs(tiltRatio).toDouble())).toFloat()
 
-        // Linear acceleration (gravity removed) tells us still vs moving.
+        /* Linear acceleration (gravity removed) tells us still vs moving. */
         val dx = raw[0] - gravity[0]
         val dy = raw[1] - gravity[1]
         val dz = raw[2] - gravity[2]
         val linear = sqrt(dx * dx + dy * dy + dz * dz)
-        val now = SystemClock.elapsedRealtime()
 
         if (linear < STILL_THRESHOLD) {
+            lastStillAt = now
+
             // Flat slide / straight-up lift that has come to rest again -> horizontal wake
             if (flatMoveSince != 0L && now - flatMoveSince >= FLAT_MOVE_MIN_MS) {
                 fireFlatWake(now)
                 return
             }
             flatMoveSince = 0L
+
             // Stationary at ANY angle: a rest, not necessarily flat.
-            if (restSince == 0L) restSince = now
+            if (restSince == 0L) {
+                restSince = now
+                restAngle = angle
+            } else if (abs(angle - restAngle) > REST_ANGLE_DRIFT_MAX) {
+                // Orientation drifted while "resting" (walking / pocket): re-anchor
+                // instead of accumulating dwell toward a false wake.
+                restSince = now
+                restAngle = angle
+            }
+            // A gesture attempt that petered out ends here; the rest pose stays valid.
             leftRestAt = 0L
+            moveMinAngle = Float.MAX_VALUE
+            movePeakAngle = 0f
+            tiltedAway = false
             return
         }
 
         // Moving. Without a prior rest this is not a pickup.
         if (restSince == 0L) return
+
+        // Sustained motion without a settle aborts the gesture (walking/pocket guard).
+        if (leftRestAt != 0L && now - lastStillAt > GESTURE_MOTION_CAP_MS) {
+            abortGesture(keepRest = true)
+            return
+        }
+
         if (leftRestAt == 0L) {
             leftRestAt = now
             moveMinAngle = angle
             minAngleAt = now
+            movePeakAngle = angle
+            tiltedAway = false
         }
         if (angle < moveMinAngle) {
             moveMinAngle = angle
             minAngleAt = now
+        }
+        if (angle > movePeakAngle) movePeakAngle = angle
+        if (angle >= FLAT_ANGLE_MAX) tiltedAway = true
+
+        // Rapid tilt transition: tilted away, then brought back flat -> abort tilt attempt.
+        if (tiltedAway && angle < FLAT_ANGLE_MAX && now - leftRestAt > FLAT_RETURN_DELAY_MS) {
+            abortGesture(keepRest = true)
+            return
+        }
+
+        // Mid-lift dip: phone dipped well below its peak -> not a clean lift.
+        if (movePeakAngle > moveMinAngle + UPRIGHT_EPSILON &&
+            angle < movePeakAngle - TILT_DIP_EPSILON) {
+            abortGesture(keepRest = true)
+            return
         }
 
         // Track a flat (near-zero tilt) horizontal move: slide or straight-up lift
@@ -164,10 +280,7 @@ class LiftWakeEngine(
 
         // Lift window expired: nothing fired
         if (now - leftRestAt > LIFT_WINDOW_MS) {
-            restSince = 0L
-            leftRestAt = 0L
-            moveMinAngle = Float.MAX_VALUE
-            flatMoveSince = 0L
+            abortGesture(keepRest = false)
         }
     }
 
@@ -177,17 +290,14 @@ class LiftWakeEngine(
         val riseSinceMin = now - minAngleAt
         val rate = if (riseSinceMin > 0) (angle - moveMinAngle) / (riseSinceMin / 1000f) else Float.MAX_VALUE
         val fromAngle = moveMinAngle
-        restSince = 0L
-        leftRestAt = 0L
-        moveMinAngle = Float.MAX_VALUE
-        flatMoveSince = 0L
+        abortGesture(keepRest = false)
 
         if (restDwell < REST_DWELL_MS) return          // never really set down
         if (riseDuration > LIFT_WINDOW_MS) return      // too slow to be a pickup
         if (rate < MIN_LIFT_RATE) return               // a slow lean, not a lift
-        if (now - lastLiftAt < DEBOUNCE_MS) return
+        if (now - lastTiltWakeAt < DEBOUNCE_MS) return // per-path debounce
 
-        lastLiftAt = now
+        lastTiltWakeAt = now
         armed = false
         TapLog.d(
             "TAPWAK",
@@ -199,19 +309,16 @@ class LiftWakeEngine(
     private fun fireFlatWake(now: Long) {
         val flatHeld = now - flatMoveSince
         val restDwell = leftRestAt - restSince
-        restSince = 0L
-        leftRestAt = 0L
-        moveMinAngle = Float.MAX_VALUE
-        flatMoveSince = 0L
+        abortGesture(keepRest = false)
 
         if (restDwell < REST_DWELL_MS) return          // phone wasn't really set down
-        if (now - lastLiftAt < DEBOUNCE_MS) return
+        if (now - lastFlatWakeAt < DEBOUNCE_MS) return // per-path debounce
 
-        lastLiftAt = now
+        lastFlatWakeAt = now
         armed = false
         TapLog.d(
             "TAPWAK",
-            "Pickup detected (flat/horizontal): rest ${restDwell}ms, flat-move ${flatHeld}ms"
+            "Pickup detected (flat/horizontal): rest ${restDwell}ms, flat-move ${flatHeld}ms, angle ${Math.toDegrees(acos(((gravity[2] / sqrt(gravity[0] * gravity[0] + gravity[1] * gravity[1] + gravity[2] * gravity[2])).toDouble().coerceIn(-1.0, 1.0)))).toFloat().toInt()} deg"
         )
         onLift()
     }
@@ -219,20 +326,24 @@ class LiftWakeEngine(
     companion object {
         private const val FILTER_ALPHA = 0.8f
         private const val STILL_THRESHOLD = 0.5f      // m/s^2 linear below this = at rest
+
+        // Sample validity: freefall and garbage clips fall outside this band.
+        private const val MAGNITUDE_MIN = 0.5f        // m/s^2 raw magnitude floor
+        private const val MAGNITUDE_MAX = 40f         // m/s^2 raw magnitude ceiling
+        private const val INVALID_STREAK_MAX = 3      // sustained invalid samples abort the gesture
+        private const val SPIKE_LINEAR_CEIL = 12f     // m/s^2 single-sample jump vs frozen gravity
+
         private const val UPRIGHT_EPSILON = 2f        // must tilt at least this much more upright
         private const val REST_DWELL_MS = 300L
-        // Tuned for battery + false-positive rejection:
-        //   - shorter lift window: fast cycle, slow drifts/leans expire sooner
-        //   - tighter flat zone: tilted pocket bumps no longer count as flat
-        //   - higher linear floor: walking micro-bumps rarely sustain this
-        //   - longer flat-move hold: step transients (~100-150 ms) are rejected,
-        //     deliberate slides/lifts hold longer
-        //   - higher lift rate: slow pocket creep is not a pickup
-        private const val LIFT_WINDOW_MS = 600L
-        private const val FLAT_ANGLE_MAX = 12f      // degrees: phone treated as flat
-        private const val HORIZONTAL_LINEAR_FLOOR = 0.9f  // m/s^2 deliberate flat move
-        private const val FLAT_MOVE_MIN_MS = 250L   // min flat-move duration before settle counts
-        private const val MIN_LIFT_RATE = 30f         // deg/s - fast pickup, not a slow lean
+        private const val LIFT_WINDOW_MS = 800L
+        private const val FLAT_ANGLE_MAX = 15f        // degrees: phone treated as flat
+        private const val HORIZONTAL_LINEAR_FLOOR = 0.7f  // m/s^2 deliberate flat move
+        private const val FLAT_MOVE_MIN_MS = 150L     // min flat-move duration before settle counts
+        private const val REST_ANGLE_DRIFT_MAX = 20f  // rest orientation must stay this stable
+        private const val TILT_DIP_EPSILON = 10f      // mid-lift dip of this size aborts
+        private const val FLAT_RETURN_DELAY_MS = 150L // return-to-flat abort window
+        private const val GESTURE_MOTION_CAP_MS = 2_000L // sustained motion aborts gesture
+        private const val MIN_LIFT_RATE = 25f         // deg/s - fast pickup, not a slow lean
         private const val DEBOUNCE_MS = 2_000L
 
         const val MIN_SENSITIVITY_DEGREES = 5f
