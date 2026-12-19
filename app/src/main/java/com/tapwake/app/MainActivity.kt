@@ -12,14 +12,14 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -165,228 +165,106 @@ class MainActivity : ComponentActivity() {
             withContext(Dispatchers.IO) { PrefsAsync.setTiltLockAngle(context, value) }
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(20.dp),
         ) {
-            Text("TapWake", style = MaterialTheme.typography.headlineMedium)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Tap or raise the screen to light it up again.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(20.dp))
+            item(key = "header") {
+                Text("TapWake", style = MaterialTheme.typography.headlineMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Tap or raise the screen to light it up again.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(20.dp))
+            }
 
             if (!canOverlay) {
-                PermissionCard(onClick = { openOverlaySettings(context) })
-                Spacer(Modifier.height(16.dp))
+                item(key = "permission-card") {
+                    PermissionCard(onClick = { openOverlaySettings(context) })
+                }
             }
 
-            ToggleRow(
-                title = "Double-tap to wake",
-                subtitle = if (canOverlay) "Watching for the screen going off" else "Needs overlay permission first",
-                checked = enabled,
-                onChange = { wanted ->
-                    if (wanted && !canOverlay) {
-                        openOverlaySettings(context)
-                    } else {
-                        enabled = wanted
-                        scope.launch {
-                            withContext(Dispatchers.IO) { PrefsAsync.setEnabled(context, wanted) }
-                            if (wanted) WakeService.start(context) else WakeService.stop(context)
+            item(key = "toggle-double-tap::enabled=$enabled::canOverlay=$canOverlay") {
+                ToggleRow(
+                    title = "Double-tap to wake",
+                    subtitle = if (canOverlay) "Watching for the screen going off" else "Needs overlay permission first",
+                    checked = enabled,
+                    onChange = { wanted ->
+                        if (wanted && !canOverlay) {
+                            openOverlaySettings(context)
+                        } else {
+                            enabled = wanted
+                            scope.launch {
+                                withContext(Dispatchers.IO) { PrefsAsync.setEnabled(context, wanted) }
+                                if (wanted) WakeService.start(context) else WakeService.stop(context)
+                            }
                         }
                     }
-                }
-            )
+                )
+            }
 
-            ToggleRow(
-                title = "Raise to wake",
-                subtitle = "The screen wakes directly - no black screen, no glow. The real lock screen appears",
-                checked = liftEnabled,
-                onChange = { value ->
-                    liftEnabled = value
-                    scope.launch {
-                        withContext(Dispatchers.IO) { PrefsAsync.setLiftEnabled(context, value) }
-                        if (enabled) WakeService.start(context) else WakeService.stop(context)
+            item(key = "toggle-raise-to-wake::liftEnabled=$liftEnabled::enabled=$enabled") {
+                ToggleRow(
+                    title = "Raise to wake",
+                    subtitle = "The screen wakes directly - no black screen, no glow. The real lock screen appears",
+                    checked = liftEnabled,
+                    onChange = { value ->
+                        liftEnabled = value
+                        scope.launch {
+                            withContext(Dispatchers.IO) { PrefsAsync.setLiftEnabled(context, value) }
+                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                        }
                     }
-                }
-            )
+                )
+            }
 
             if (liftEnabled) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                ) {
-                    Text(
-                        "Tap screen brightness: ${(liftBrightness * 100).roundToInt()}%",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Slider(
-                        value = liftBrightness,
-                        onValueChange = { value ->
-                            liftBrightness = value
-                            writeLiftBrightness(value)
-                        },
-                        onValueChangeFinished = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    PrefsAsync.setLiftBrightness(context, liftBrightness)
-                                }
-                                if (enabled) WakeService.start(context)
-                            }
-                        },
-                        valueRange = 0.03f..0.30f
-                    )
-                    Text(
-                        "Raise sensitivity: ${liftSensitivity.roundToInt()} deg",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Slider(
-                        value = liftSensitivity,
-                        onValueChange = { value ->
-                            liftSensitivity = value
-                            writeLiftSensitivity(value)
-                        },
-                        onValueChangeFinished = {
-                            if (enabled) WakeService.start(context)
-                        },
-                        valueRange = 5f..45f,
-                        steps = 7
-                    )
-                    Text(
-                        "Lower wakes as soon as the phone lifts; higher needs a clearer raise.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            ToggleRow(
-                title = "Volume keys to wake",
-                subtitle = "Pressing volume up or down lights the screen directly, at normal brightness",
-                checked = volumeWake,
-                onChange = { value ->
-                    volumeWake = value
-                    scope.launch {
-                        withContext(Dispatchers.IO) { PrefsAsync.setVolumeWakeEnabled(context, value) }
-                        if (enabled) WakeService.start(context) else WakeService.stop(context)
-                    }
-                }
-            )
-
-            ToggleRow(
-                title = "Shake to wake",
-                subtitle = "Shake the phone while the screen is off to light it directly, at normal brightness",
-                checked = shakeWake,
-                onChange = { value ->
-                    shakeWake = value
-                    scope.launch {
-                        withContext(Dispatchers.IO) { PrefsAsync.setShakeEnabled(context, value) }
-                        if (enabled) WakeService.start(context) else WakeService.stop(context)
-                    }
-                }
-            )
-
-            if (shakeWake) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                ) {
-                    Text(
-                        "Shake sensitivity: ${shakeSensitivity.roundToInt()}/10",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Slider(
-                        value = shakeSensitivity,
-                        onValueChange = { value ->
-                            shakeSensitivity = value
-                            writeShakeSensitivity(value)
-                        },
-                        onValueChangeFinished = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    PrefsAsync.setShakeSensitivity(context, shakeSensitivity)
-                                }
-                                if (enabled) WakeService.start(context)
-                            }
-                        },
-                        valueRange = 1f..10f,
-                        steps = 8
-                    )
-                    Text(
-                        "Lower wakes on a gentle nudge; higher ignores small movements.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            ToggleRow(
-                title = "Air wave to wake",
-                subtitle = "Wave your hand over the proximity sensor while the screen is off",
-                checked = airWave,
-                onChange = { value ->
-                    airWave = value
-                    scope.launch {
-                        withContext(Dispatchers.IO) { PrefsAsync.setAirWaveEnabled(context, value) }
-                        if (enabled) WakeService.start(context) else WakeService.stop(context)
-                    }
-                }
-            )
-
-            if (airWave) {
-                val sensorInfo = remember { AirWaveEngine.info(context) }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                ) {
-                    Text(
-                        "Air sensitivity: ${airSensitivity.roundToInt()}/10",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Slider(
-                        value = airSensitivity,
-                        onValueChange = { value ->
-                            airSensitivity = value
-                            writeAirSensitivity(value)
-                        },
-                        onValueChangeFinished = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    PrefsAsync.setAirWaveSensitivity(context, airSensitivity)
-                                }
-                                if (enabled) WakeService.start(context)
-                            }
-                        },
-                        valueRange = 1f..10f,
-                        steps = 8
-                    )
-                    Text(
-                        if (airSensitivity.roundToInt() <= 2)
-                            "Two quick waves are required to avoid pocket and bed false wakes."
-                        else
-                            "One clear wave wakes the screen.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        if (sensorInfo.available)
-                            "Proximity: ${sensorInfo.name} · wake-up=${sensorInfo.wakeUp} · range=${sensorInfo.maxRange} cm"
-                        else
-                            "No proximity sensor found. Air wave will not work on this device.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (airDebug.isNotBlank()) {
+                item(key = "lift-sliders::liftEnabled=$liftEnabled") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                    ) {
                         Text(
-                            airDebug,
+                            "Tap screen brightness: ${(liftBrightness * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Slider(
+                            value = liftBrightness,
+                            onValueChange = { value ->
+                                liftBrightness = value
+                                writeLiftBrightness(value)
+                            },
+                            onValueChangeFinished = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        PrefsAsync.setLiftBrightness(context, liftBrightness)
+                                    }
+                                    if (enabled) WakeService.start(context)
+                                }
+                            },
+                            valueRange = 0.03f..0.30f
+                        )
+                        Text(
+                            "Raise sensitivity: ${liftSensitivity.roundToInt()} deg",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Slider(
+                            value = liftSensitivity,
+                            onValueChange = { value ->
+                                liftSensitivity = value
+                                writeLiftSensitivity(value)
+                            },
+                            onValueChangeFinished = {
+                                if (enabled) WakeService.start(context)
+                            },
+                            valueRange = 5f..45f,
+                            steps = 7
+                        )
+                        Text(
+                            "Lower wakes as soon as the phone lifts; higher needs a clearer raise.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -394,197 +272,357 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            ToggleRow(
-                title = "Headset button to wake",
-                subtitle = "Play/pause on wired or Bluetooth headphones wakes the screen",
-                checked = mediaButtonWake,
-                onChange = { value ->
-                    mediaButtonWake = value
-                    scope.launch { withContext(Dispatchers.IO) { PrefsAsync.setMediaButtonWakeEnabled(context, value) } }
-                }
-            )
+            item(key = "toggle-volume-keys::volumeWake=$volumeWake") {
+                ToggleRow(
+                    title = "Volume keys to wake",
+                    subtitle = "Pressing volume up or down lights the screen directly, at normal brightness",
+                    checked = volumeWake,
+                    onChange = { value ->
+                        volumeWake = value
+                        scope.launch {
+                            withContext(Dispatchers.IO) { PrefsAsync.setVolumeWakeEnabled(context, value) }
+                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                        }
+                    }
+                )
+            }
 
-            ToggleRow(
-                title = "Charger to wake",
-                subtitle = "Plugging in the USB cable lights the screen",
-                checked = chargerWake,
-                onChange = { value ->
-                    chargerWake = value
-                    scope.launch { withContext(Dispatchers.IO) { PrefsAsync.setChargerWakeEnabled(context, value) } }
-                }
-            )
+            item(key = "toggle-shake-wake::shakeWake=$shakeWake") {
+                ToggleRow(
+                    title = "Shake to wake",
+                    subtitle = "Shake the phone while the screen is off to light it directly, at normal brightness",
+                    checked = shakeWake,
+                    onChange = { value ->
+                        shakeWake = value
+                        scope.launch {
+                            withContext(Dispatchers.IO) { PrefsAsync.setShakeEnabled(context, value) }
+                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                        }
+                    }
+                )
+            }
 
-            ToggleRow(
-                title = "Lean back to lock",
-                subtitle = "After holding it upright, lean the phone back past the angle to lock the screen",
-                checked = tiltLock,
-                onChange = { value ->
-                    tiltLock = value
-                    scope.launch {
-                        withContext(Dispatchers.IO) { PrefsAsync.setTiltLockEnabled(context, value) }
-                        VolumeKeyAccessibilityService.refreshTiltLock()
-                        if (value && !volumeAccessEnabled) openAccessibilitySettings(context)
+            if (shakeWake) {
+                item(key = "shake-sliders::shakeWake=$shakeWake") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                    ) {
+                        Text(
+                            "Shake sensitivity: ${shakeSensitivity.roundToInt()}/10",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Slider(
+                            value = shakeSensitivity,
+                            onValueChange = { value ->
+                                shakeSensitivity = value
+                                writeShakeSensitivity(value)
+                            },
+                            onValueChangeFinished = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        PrefsAsync.setShakeSensitivity(context, shakeSensitivity)
+                                    }
+                                    if (enabled) WakeService.start(context)
+                                }
+                            },
+                            valueRange = 1f..10f,
+                            steps = 8
+                        )
+                        Text(
+                            "Lower wakes on a gentle nudge; higher ignores small movements.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
-            )
+            }
+
+            item(key = "toggle-air-wave::airWave=$airWave") {
+                ToggleRow(
+                    title = "Air wave to wake",
+                    subtitle = "Wave your hand over the proximity sensor while the screen is off",
+                    checked = airWave,
+                    onChange = { value ->
+                        airWave = value
+                        scope.launch {
+                            withContext(Dispatchers.IO) { PrefsAsync.setAirWaveEnabled(context, value) }
+                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                        }
+                    }
+                )
+            }
+
+            if (airWave) {
+                item(key = "air-wave::airWave=$airWave") {
+                    val sensorInfo = remember { AirWaveEngine.info(context) }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                    ) {
+                        Text(
+                            "Air sensitivity: ${airSensitivity.roundToInt()}/10",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Slider(
+                            value = airSensitivity,
+                            onValueChange = { value ->
+                                airSensitivity = value
+                                writeAirSensitivity(value)
+                            },
+                            onValueChangeFinished = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        PrefsAsync.setAirWaveSensitivity(context, airSensitivity)
+                                    }
+                                    if (enabled) WakeService.start(context)
+                                }
+                            },
+                            valueRange = 1f..10f,
+                            steps = 8
+                        )
+                        Text(
+                            if (airSensitivity.roundToInt() <= 2)
+                                "Two quick waves are required to avoid pocket and bed false wakes."
+                            else
+                                "One clear wave wakes the screen.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            if (sensorInfo.available)
+                                "Proximity: ${sensorInfo.name} · wake-up=${sensorInfo.wakeUp} · range=${sensorInfo.maxRange} cm"
+                            else
+                                "No proximity sensor found. Air wave will not work on this device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (airDebug.isNotBlank()) {
+                            Text(
+                                airDebug,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "toggle-headset-button::mediaButtonWake=$mediaButtonWake") {
+                ToggleRow(
+                    title = "Headset button to wake",
+                    subtitle = "Play/pause on wired or Bluetooth headphones wakes the screen",
+                    checked = mediaButtonWake,
+                    onChange = { value ->
+                        mediaButtonWake = value
+                        scope.launch { withContext(Dispatchers.IO) { PrefsAsync.setMediaButtonWakeEnabled(context, value) } }
+                    }
+                )
+            }
+
+            item(key = "toggle-charger-wake::chargerWake=$chargerWake") {
+                ToggleRow(
+                    title = "Charger to wake",
+                    subtitle = "Plugging in the USB cable lights the screen",
+                    checked = chargerWake,
+                    onChange = { value ->
+                        chargerWake = value
+                        scope.launch { withContext(Dispatchers.IO) { PrefsAsync.setChargerWakeEnabled(context, value) } }
+                    }
+                )
+            }
+
+            item(key = "toggle-tilt-lock::tiltLock=$tiltLock") {
+                ToggleRow(
+                    title = "Lean back to lock",
+                    subtitle = "After holding it upright, lean the phone back past the angle to lock the screen",
+                    checked = tiltLock,
+                    onChange = { value ->
+                        tiltLock = value
+                        scope.launch {
+                            withContext(Dispatchers.IO) { PrefsAsync.setTiltLockEnabled(context, value) }
+                            VolumeKeyAccessibilityService.refreshTiltLock()
+                            if (value && !volumeAccessEnabled) openAccessibilitySettings(context)
+                        }
+                    }
+                )
+            }
 
             if (tiltLock) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                ) {
-                    Text(
-                        "Lock when leaned back: ${tiltLockAngle.roundToInt()} deg from upright",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Slider(
-                        value = tiltLockAngle,
-                        onValueChange = { value ->
-                            tiltLockAngle = value
-                            writeTiltLockAngle(value)
-                        },
-                        onValueChangeFinished = {
-                            scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    PrefsAsync.setTiltLockAngle(context, tiltLockAngle)
+                item(key = "tilt-lock::tiltLock=$tiltLock") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 8.dp)
+                    ) {
+                        Text(
+                            "Lock when leaned back: ${tiltLockAngle.roundToInt()} deg from upright",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Slider(
+                            value = tiltLockAngle,
+                            onValueChange = { value ->
+                                tiltLockAngle = value
+                                writeTiltLockAngle(value)
+                            },
+                            onValueChangeFinished = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) {
+                                        PrefsAsync.setTiltLockAngle(context, tiltLockAngle)
+                                    }
+                                    VolumeKeyAccessibilityService.refreshTiltLock()
                                 }
-                                VolumeKeyAccessibilityService.refreshTiltLock()
+                            },
+                            valueRange = 10f..80f,
+                            steps = 13
+                        )
+                        Text(
+                            "The opposite of pick-up-to-wake: lean it back this far and it locks. " +
+                                "Locking uses the accessibility service.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (!volumeAccessEnabled) {
+                            Spacer(Modifier.height(8.dp))
+                            Button(onClick = { openAccessibilitySettings(context) }) {
+                                Text("Enable accessibility to allow locking")
                             }
-                        },
-                        valueRange = 10f..80f,
-                        steps = 13
-                    )
-                    Text(
-                        "The opposite of pick-up-to-wake: lean it back this far and it locks. " +
-                            "Locking uses the accessibility service.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (!volumeAccessEnabled) {
-                        Spacer(Modifier.height(8.dp))
-                        Button(onClick = { openAccessibilitySettings(context) }) {
-                            Text("Enable accessibility to allow locking")
                         }
                     }
                 }
             }
 
             if (volumeWake && !volumeAccessEnabled) {
-                Surface(
-                    tonalElevation = 2.dp,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("Volume key access (optional)", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Volume wake runs permanently through TapWake's foreground service " +
-                                "and media session. Accessibility is only a fallback for phones " +
-                                "that block it. Android itself may switch it off after an app " +
-                                "update - volume wake still works without it.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = { openAccessibilitySettings(context) }) {
-                            Text("Open Accessibility settings")
+                item(key = "volume-access-card::volumeWake=$volumeWake::volumeAccessEnabled=$volumeAccessEnabled") {
+                    Surface(
+                        tonalElevation = 2.dp,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Volume key access (optional)", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Volume wake runs permanently through TapWake's foreground service " +
+                                    "and media session. Accessibility is only a fallback for phones " +
+                                    "that block it. Android itself may switch it off after an app " +
+                                    "update - volume wake still works without it.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = { openAccessibilitySettings(context) }) {
+                                Text("Open Accessibility settings")
+                            }
                         }
                     }
+                    Spacer(Modifier.height(16.dp))
                 }
-                Spacer(Modifier.height(16.dp))
             }
 
             if (liftEnabled && !batteryOptimizationsIgnored) {
-                Surface(
-                    tonalElevation = 2.dp,
-                    shape = MaterialTheme.shapes.medium,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("Battery optimisation", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            "Some phones pause the watcher while the screen is off unless the app " +
-                                "is excluded from battery optimisation.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = {
-                            requestIgnoreBatteryOptimizations(context)
-                            // The flag re-syncs from the real state in onResume when the
-                            // settings activity returns; do not assume the grant succeeded.
-                        }) { Text("Allow unrestricted") }
+                item(key = "battery-optimization::liftEnabled=$liftEnabled::batteryOptimizationsIgnored=$batteryOptimizationsIgnored") {
+                    Surface(
+                        tonalElevation = 2.dp,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Battery optimisation", style = MaterialTheme.typography.titleMedium)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                "Some phones pause the watcher while the screen is off unless the app " +
+                                    "is excluded from battery optimisation.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(12.dp))
+                            Button(onClick = {
+                                requestIgnoreBatteryOptimizations(context)
+                                // The flag re-syncs from the real state in onResume when the
+                                // settings activity returns; do not assume the grant succeeded.
+                            }) { Text("Allow unrestricted") }
+                        }
                     }
+                    Spacer(Modifier.height(16.dp))
                 }
-                Spacer(Modifier.height(16.dp))
             }
 
             // Choreographer frame-drop readout: jank count only rises on slow
             // frames, interval updates are throttled to a few times per second.
-            Text(
-                "Frame monitor: ${jankMonitor.frameIntervalMs.value} ms frame · " +
-                    "${jankMonitor.jankCount.value} jank · ${jankMonitor.droppedFrames.value} dropped",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(16.dp))
+            item(key = "frame-monitor") {
+                Text(
+                    "Frame monitor: ${jankMonitor.frameIntervalMs.value} ms frame · " +
+                        "${jankMonitor.jankCount.value} jank · ${jankMonitor.droppedFrames.value} dropped",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(16.dp))
+            }
 
-            ToggleRow(
-                title = "Only while charging",
-                subtitle = "Keep daily battery drain at zero - the watcher runs only when plugged in",
-                checked = chargingOnly,
-                onChange = { value ->
-                    chargingOnly = value
-                    scope.launch { withContext(Dispatchers.IO) { PrefsAsync.setChargingOnly(context, value) } }
-                }
-            )
+            item(key = "toggle-charging-only::chargingOnly=$chargingOnly") {
+                ToggleRow(
+                    title = "Only while charging",
+                    subtitle = "Keep daily battery drain at zero - the watcher runs only when plugged in",
+                    checked = chargingOnly,
+                    onChange = { value ->
+                        chargingOnly = value
+                        scope.launch { withContext(Dispatchers.IO) { PrefsAsync.setChargingOnly(context, value) } }
+                    }
+                )
+                Spacer(Modifier.height(24.dp))
+            }
 
-            Spacer(Modifier.height(24.dp))
-            Text("How it works", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Tap mode: when the screen goes off, TapWake shows a black screen that is awake " +
-                    "at near-zero brightness so the digitizer can see your double tap. That black " +
-                    "screen is the price of tap-to-wake - a tap has to land on something awake, " +
-                    "and nothing awake is invisible. The tap-screen brightness slider sets how " +
-                    "dark it is; the display pipeline has to stay active for it, the cost no app " +
-                    "can avoid; firmware double-tap-to-wake is cheaper because the touch controller " +
-                    "does it with the processor asleep.\n\n" +
-                    "Raise mode: only the accelerometer listens. Once the phone tilts past the " +
-                    "sensitivity angle, the screen wakes straight to your real lock screen or " +
-                    "home - no black screen, no glow - which costs far less than keeping the " +
-                    "display lit.\n\n" +
-                    "Shake: the accelerometer watches for a deliberate shake at your chosen " +
-                    "sensitivity.\n\n" +
-                    "Air wave: the proximity sensor sees a hand pass over the phone. Low " +
-                    "sensitivity needs two waves; high sensitivity accepts one. A long cover " +
-                    "is ignored, so a pocket or pillow will not wake it.\n\n" +
-                    "Headset and charger wake use system broadcasts.\n\n" +
-                    "Volume keys: when enabled, volume up or down lights the screen directly, at " +
-                    "normal brightness. Headset and charger wake use system broadcasts " +
-                    "and need no accessibility service.\n\n" +
-                    "With 'Only while charging' on, the watcher switches itself off whenever the " +
-                    "phone is unplugged, so everyday use costs nothing.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(16.dp))
-            Text(
-                "A PIN or pattern is still asked for after waking. This app does not bypass " +
-                    "your lock screen.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(32.dp))
-            OutlinedButton(
-                onClick = { WakeService.stop(context); Prefs.setEnabled(context, false); enabled = false },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = enabled
-            ) { Text("Turn everything off") }
-            Spacer(Modifier.height(48.dp))
+            item(key = "how-it-works") {
+                Text("How it works", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Tap mode: when the screen goes off, TapWake shows a black screen that is awake " +
+                        "at near-zero brightness so the digitizer can see your double tap. That black " +
+                        "screen is the price of tap-to-wake - a tap has to land on something awake, " +
+                        "and nothing awake is invisible. The tap-screen brightness slider sets how " +
+                        "dark it is; the display pipeline has to stay active for it, the cost no app " +
+                        "can avoid; firmware double-tap-to-wake is cheaper because the touch controller " +
+                        "does it with the processor asleep.\n\n" +
+                        "Raise mode: only the accelerometer listens. Once the phone tilts past the " +
+                        "sensitivity angle, the screen wakes straight to your real lock screen or " +
+                        "home - no black screen, no glow - which costs far less than keeping the " +
+                        "display lit.\n\n" +
+                        "Shake: the accelerometer watches for a deliberate shake at your chosen " +
+                        "sensitivity.\n\n" +
+                        "Air wave: the proximity sensor sees a hand pass over the phone. Low " +
+                        "sensitivity needs two waves; high sensitivity accepts one. A long cover " +
+                        "is ignored, so a pocket or pillow will not wake it.\n\n" +
+                        "Headset and charger wake use system broadcasts.\n\n" +
+                        "Volume keys: when enabled, volume up or down lights the screen directly, at " +
+                        "normal brightness. Headset and charger wake use system broadcasts " +
+                        "and need no accessibility service.\n\n" +
+                        "With 'Only while charging' on, the watcher switches itself off whenever the " +
+                        "phone is unplugged, so everyday use costs nothing.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    "A PIN or pattern is still asked for after waking. This app does not bypass " +
+                        "your lock screen.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(32.dp))
+            }
+
+            item(key = "turn-everything-off") {
+                OutlinedButton(
+                    onClick = { WakeService.stop(context); Prefs.setEnabled(context, false); enabled = false },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = enabled
+                ) { Text("Turn everything off") }
+                Spacer(Modifier.height(48.dp))
+            }
         }
     }
 
