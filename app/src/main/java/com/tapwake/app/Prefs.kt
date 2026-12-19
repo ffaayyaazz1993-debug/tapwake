@@ -1,6 +1,8 @@
 package com.tapwake.app
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 object Prefs {
     const val NAME = "tapwake"
@@ -146,4 +148,106 @@ object Prefs {
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+}
+
+/** All user preferences, captured in one off-main-thread read. */
+data class PrefsSnapshot(
+    val isEnabled: Boolean = true,
+    val isChargingOnly: Boolean = false,
+    val isLiftEnabled: Boolean = false,
+    val liftBrightness: Float = 0.10f,
+    val liftSensitivity: Float = 10f,
+    val isVolumeWakeEnabled: Boolean = false,
+    val isMediaButtonWakeEnabled: Boolean = false,
+    val isChargerWakeEnabled: Boolean = false,
+    val isShakeEnabled: Boolean = false,
+    val shakeSensitivity: Float = 4f,
+    val isAirWaveEnabled: Boolean = false,
+    val airSensitivity: Float = 8f,
+    val isTiltLockEnabled: Boolean = false,
+    val tiltLockAngle: Float = 50f,
+)
+
+/**
+ * Reads every preference once. Call from `withContext(Dispatchers.IO)` so the UI
+ * thread never blocks on SharedPreferences disk I/O.
+ */
+fun loadAll(context: Context): PrefsSnapshot =
+    PrefsSnapshot(
+        isEnabled = Prefs.isEnabled(context),
+        isChargingOnly = Prefs.isChargingOnly(context),
+        isLiftEnabled = Prefs.isLiftEnabled(context),
+        liftBrightness = Prefs.getLiftBrightness(context),
+        liftSensitivity = Prefs.getLiftSensitivity(context),
+        isVolumeWakeEnabled = Prefs.isVolumeWakeEnabled(context),
+        isMediaButtonWakeEnabled = Prefs.isMediaButtonWakeEnabled(context),
+        isChargerWakeEnabled = Prefs.isChargerWakeEnabled(context),
+        isShakeEnabled = Prefs.isShakeEnabled(context),
+        shakeSensitivity = Prefs.getShakeSensitivity(context),
+        isAirWaveEnabled = Prefs.isAirWaveEnabled(context),
+        airSensitivity = Prefs.getAirWaveSensitivity(context),
+        isTiltLockEnabled = Prefs.isTiltLockEnabled(context),
+        tiltLockAngle = Prefs.getTiltLockAngle(context),
+    )
+
+/** Async wrapper around [Prefs] that performs every write on [Dispatchers.IO]
+ * so SharedPreferences commits never block the UI thread, even under rapid
+ * slider drags or repeated toggle changes. Reads stay synchronous for the
+ * boot-time receivers and service watchers that already run off the UI thread. */
+object PrefsAsync {
+    suspend fun setEnabled(context: Context, enabled: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setEnabled(context, enabled)
+    }
+
+    suspend fun setChargingOnly(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setChargingOnly(context, value)
+    }
+
+    suspend fun setLiftEnabled(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setLiftEnabled(context, value)
+    }
+
+    suspend fun setLiftBrightness(context: Context, value: Float) = withContext(Dispatchers.IO) {
+        Prefs.setLiftBrightness(context, value)
+    }
+
+    suspend fun setLiftSensitivity(context: Context, value: Float) = withContext(Dispatchers.IO) {
+        Prefs.setLiftSensitivity(context, value)
+    }
+
+    suspend fun setVolumeWakeEnabled(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setVolumeWakeEnabled(context, value)
+    }
+
+    suspend fun setMediaButtonWakeEnabled(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setMediaButtonWakeEnabled(context, value)
+    }
+
+    suspend fun setChargerWakeEnabled(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setChargerWakeEnabled(context, value)
+    }
+
+    suspend fun setShakeEnabled(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setShakeEnabled(context, value)
+    }
+
+    suspend fun setShakeSensitivity(context: Context, value: Float) = withContext(Dispatchers.IO) {
+        Prefs.setShakeSensitivity(context, value)
+    }
+
+    suspend fun setAirWaveEnabled(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setAirWaveEnabled(context, value)
+    }
+
+    suspend fun setAirWaveSensitivity(context: Context, value: Float) = withContext(Dispatchers.IO) {
+        Prefs.setAirWaveSensitivity(context, value)
+    }
+
+    suspend fun setTiltLockEnabled(context: Context, value: Boolean) = withContext(Dispatchers.IO) {
+        Prefs.setTiltLockEnabled(context, value)
+    }
+
+    suspend fun setTiltLockAngle(context: Context, value: Float) = withContext(Dispatchers.IO) {
+        Prefs.setTiltLockAngle(context, value)
+    }
 }
