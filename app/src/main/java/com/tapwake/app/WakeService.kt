@@ -51,9 +51,6 @@ class WakeService : Service() {
      * mid-watch.
      */
     private var keepAwakeLock: PowerManager.WakeLock? = null
-    private var keepAwakeAcquiredAt = 0L
-    private val keepAliveHandler = Handler(Looper.getMainLooper())
-    private var keepAliveRunnable: Runnable? = null
     private var liftArmed = false
     private var simulateRegistered = false
     private var volumeRegistered = false
@@ -243,7 +240,6 @@ class WakeService : Service() {
             ignoreNextScreenOn = false
             liftArmed = true
             acquireKeepAwake()
-            scheduleKeepAliveRefresh()
 
             if (lift) {
                 liftEngine?.sensitivityDegrees = Prefs.getLiftSensitivity(context)
@@ -377,54 +373,23 @@ class WakeService : Service() {
 
     /**
      * A suspended CPU delivers no accelerometer events, so the raise would never
-     * be seen without this. It is bounded to [KEEPALIVE_WINDOW_MS] and refreshed
-     * from [scheduleKeepAliveRefresh] while the watcher stays armed.
+     * be seen without this. Held indefinitely while the watcher is armed and
+     * released only on disarm (wake, screen on, or service stop), so a long
+     * rest never leaves the CPU suspended mid-watch.
      */
-    private fun acquireKeepAwake(forceRenew: Boolean = false) {
-        if (!forceRenew && keepAwakeLock?.isHeld == true) return
-        keepAwakeLock?.let { if (it.isHeld) it.release() }
+    private fun acquireKeepAwake() {
+        if (keepAwakeLock?.isHeld == true) return
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         keepAwakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TapWake:keepAwake").apply {
             setReferenceCounted(false)
-            acquire(KEEPALIVE_WINDOW_MS)
+            acquire() // indefinite while armed; released only on disarm/wake
         }
-        keepAwakeAcquiredAt = SystemClock.elapsedRealtime()
-        TapLog.d("TAPWAK", "Partial wake lock${if (forceRenew) " renewed" else ""} acquired - CPU stays up for the accelerometer")
-    }
-
-    private fun scheduleKeepAliveRefresh() {
-        keepAliveRunnable?.let { keepAliveHandler.removeCallbacks(it) }
-        val runnable = object : Runnable {
-            override fun run() {
-                if (!liftArmed) return
-                val now = SystemClock.elapsedRealtime()
-                // Renew only when the hold has lapsed or is nearing its bounded
-                // expiry: a live hold with time to spare is not re-acquired
-                // (fewer wake-lock re-acquisitions), and the lock never lapses
-                // while the watcher is armed, so accelerometer events keep
-                // arriving even after the phone has rested for hours.
-                if (keepAwakeLock?.isHeld != true ||
-                    now - keepAwakeAcquiredAt >= KEEPALIVE_WINDOW_MS - KEEPALIVE_REFRESH_MARGIN_MS) {
-                    acquireKeepAwake(forceRenew = true)
-                }
-                // Re-check comfortably before the bounded hold expires.
-                val nextDelay = if (keepAwakeLock?.isHeld == true) {
-                    val remaining = KEEPALIVE_WINDOW_MS - (SystemClock.elapsedRealtime() - keepAwakeAcquiredAt)
-                    remaining.coerceAtMost(KEEPALIVE_REFRESH_MS).coerceAtLeast(1_000L)
-                } else KEEPALIVE_REFRESH_MS
-                keepAliveHandler.postDelayed(this, nextDelay)
-            }
-        }
-        keepAliveRunnable = runnable
-        keepAliveHandler.postDelayed(runnable, KEEPALIVE_REFRESH_MS)
+        TapLog.d("TAPWAK", "Partial wake lock acquired (indefinite) - CPU stays up for the accelerometer")
     }
 
     private fun releaseKeepAwake() {
-        keepAliveRunnable?.let { keepAliveHandler.removeCallbacks(it) }
-        keepAliveRunnable = null
         keepAwakeLock?.let { if (it.isHeld) it.release() }
         keepAwakeLock = null
-        keepAwakeAcquiredAt = 0L
     }
 
     /**
@@ -445,7 +410,6 @@ class WakeService : Service() {
                         // Re-arm only what is missing; do not tear down and rebuild a live session.
                         if (keys && volumeWakeSession?.isActive() != true) volumeWakeSession?.activate()
                         if (keepAwakeLock?.isHeld != true) acquireKeepAwake()
-                        if (keepAliveRunnable == null && liftArmed) scheduleKeepAliveRefresh()
                     }
                 }
                 watchdogHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
@@ -499,15 +463,6 @@ class WakeService : Service() {
 
         /** System broadcast sent on every volume step. */
         private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
-
-        /** How often the sensor wake lock is re-acquired while the watcher is armed. */
-        private const val KEEPALIVE_REFRESH_MS = 60_000L
-
-        /** How far before the bounded expiry the lock is renewed. */
-        private const val KEEPALIVE_REFRESH_MARGIN_MS = 10_000L
-
-        /** Upper bound on any single wake-lock hold, so a stuck state cannot drain forever. */
-        private const val KEEPALIVE_WINDOW_MS = 75_000L
 
         /** How often to verify the screen-off volume watcher is still armed. */
         private const val WATCHDOG_INTERVAL_MS = 30_000L
