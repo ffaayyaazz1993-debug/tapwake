@@ -62,6 +62,8 @@ class LiftWakeEngine(
         context.applicationContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val accelerometer: Sensor? =
         sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val powerManager =
+        context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
     private var listening = false
     private var armed = false
@@ -72,6 +74,7 @@ class LiftWakeEngine(
     private var restSince = 0L
     private var restAngle = 0f               // orientation when rest began (drift guard)
     private var restAngleSeeded = false      // true once restAngle came from a real sample
+    private var restAnchorAt = 0L            // last periodic rest re-anchor (long-rest freshness)
     private var leftRestAt = 0L              // moment the phone left its rest pose
     private var moveMinAngle = Float.MAX_VALUE
     private var minAngleAt = 0L
@@ -89,6 +92,13 @@ class LiftWakeEngine(
     /* Sample hygiene */
     private var invalidStreak = 0
 
+    /** Last onSensorChanged timestamp while armed; 0 = no event yet this arm cycle. */
+    private var lastSensorEventAt = 0L
+
+    /** Sensor delivery watchdog - re-registers the listener when Doze suspends delivery. */
+    private val sensorWatchdog = Handler(Looper.getMainLooper())
+    private var sensorWatchdogRunnable: Runnable? = null
+
     /** Degrees of tilt away from flat required to fire. Set by the user. */
     var sensitivityDegrees: Float = DEFAULT_SENSITIVITY_DEGREES
         set(value) { field = value.coerceIn(MIN_SENSITIVITY_DEGREES, MAX_SENSITIVITY_DEGREES) }
@@ -99,18 +109,68 @@ class LiftWakeEngine(
             return
         }
         if (!listening) {
-            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 400_000)
-            listening = true
+            registerAccelerometer(sensor)
+            startSensorWatchdog()
             TapLog.d("TAPWAK", "Accelerometer listener registered")
         }
     }
 
-    fun stop() {
+    private fun registerAccelerometer(sensor: Sensor) {
+        sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 400_000)
+        listening = true
+    }
+
+    private fun unregisterAccelerometer() {
         if (listening) {
             sensorManager?.unregisterListener(this)
             listening = false
         }
+    }
+
+    fun stop() {
+        stopSensorWatchdog()
+        unregisterAccelerometer()
         disarm()
+    }
+
+    private fun startSensorWatchdog() {
+        stopSensorWatchdog()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (armed && listening && lastSensorEventAt > 0L) {
+                    val gap = SystemClock.elapsedRealtime() - lastSensorEventAt
+                    if (gap > SENSOR_GAP_MS) {
+                        rearmAfterSensorGap()
+                    }
+                }
+                sensorWatchdog.postDelayed(this, WATCHDOG_POLL_MS)
+            }
+        }
+        sensorWatchdogRunnable = runnable
+        sensorWatchdog.postDelayed(runnable, WATCHDOG_POLL_MS)
+    }
+
+    private fun stopSensorWatchdog() {
+        sensorWatchdogRunnable?.let { sensorWatchdog.removeCallbacks(it) }
+        sensorWatchdogRunnable = null
+    }
+
+    /**
+     * Doze can silently suspend sensor delivery from a registered listener.
+     * Re-register to restart delivery, then re-arm so the current pose becomes
+     * the fresh rest reference (the pre-gap rest is no longer trustworthy).
+     */
+    private fun rearmAfterSensorGap() {
+        val now = SystemClock.elapsedRealtime()
+        unregisterAccelerometer()
+        accelerometer?.let { registerAccelerometer(it) }
+        lastSensorEventAt = now
+        resetState()
+        TapLog.w(
+            "TAPWAK",
+            "No sensor events for ${SENSOR_GAP_MS}ms while armed - re-registered " +
+                "listener and re-armed (deviceIdle=${powerManager?.isDeviceIdleMode == true})"
+        )
     }
 
     fun arm() {
@@ -123,6 +183,7 @@ class LiftWakeEngine(
         // rejected as "never really set down" - exactly the slow-wake-after-
         // long-rest failure.
         restSince = SystemClock.elapsedRealtime()
+        restAnchorAt = restSince
         TapLog.d("TAPWAK", "Pickup watcher armed (sensitivity=${sensitivityDegrees} deg)")
     }
 
@@ -169,6 +230,7 @@ class LiftWakeEngine(
 
         val raw = event.values
         val now = SystemClock.elapsedRealtime()
+        lastSensorEventAt = now
 
         /* ---------- sample hygiene: garbage / freefall / discontinuities ---------- */
         val rawMag = sqrt(raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2])
@@ -225,6 +287,7 @@ class LiftWakeEngine(
             // Stationary at ANY angle: a rest, not necessarily flat.
             if (restSince == 0L) {
                 restSince = now
+                restAnchorAt = now
             }
             if (!restAngleSeeded) {
                 // Seed the drift anchor from the first real sample. This must
@@ -232,11 +295,21 @@ class LiftWakeEngine(
                 // long rest survives into the pickup gesture.
                 restAngle = angle
                 restAngleSeeded = true
+                restAnchorAt = now
+            } else if (now - restAnchorAt >= REST_REANCHOR_MS) {
+                // Long, still rest: refresh the rest reference every 30s so
+                // multi-hour sensor bias drift cannot stale the pose a pickup
+                // is measured from. restSince is preserved so the dwell guard
+                // still measures from the original set-down (REST_DWELL_MS).
+                restAngle = angle
+                restAnchorAt = now
+                TapLog.d("TAPWAK", "Rest re-anchored during long stillness")
             } else if (abs(angle - restAngle) > REST_ANGLE_DRIFT_MAX) {
                 // Orientation drifted while "resting" (walking / pocket): re-anchor
                 // instead of accumulating dwell toward a false wake.
                 restSince = now
                 restAngle = angle
+                restAnchorAt = now
             }
             // A gesture attempt that petered out ends here; the rest pose stays valid.
             // Guard each reset so a long stillness spell doesn't rewrite the same
@@ -370,5 +443,9 @@ class LiftWakeEngine(
         const val MIN_SENSITIVITY_DEGREES = 5f
         const val MAX_SENSITIVITY_DEGREES = 45f
         const val DEFAULT_SENSITIVITY_DEGREES = 10f
+
+        const val SENSOR_GAP_MS = 5_000L      // re-register listener if no events this long while armed
+        const val WATCHDOG_POLL_MS = 5_000L   // sensor delivery watchdog poll interval
+        const val REST_REANCHOR_MS = 30_000L  // re-anchor rest reference every 30s during a long rest
     }
 }

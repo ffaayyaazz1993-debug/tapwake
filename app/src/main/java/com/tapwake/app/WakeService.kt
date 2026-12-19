@@ -163,6 +163,20 @@ class WakeService : Service() {
                 TapLog.w("TAPWAK", "Cannot register volume receiver", e)
             }
         }
+
+        // Service (re)started while the screen is already off - e.g. after the
+        // system killed it during a long rest. Re-arm the gesture/key watchers
+        // so the rest keeps being watched instead of waiting for the next
+        // screen-off cycle. START_STICKY brings the process back, but nothing
+        // re-arms the sensors on that path.
+        if (!liftArmed &&
+            VolumeWakeSession.screenIsOff(this) &&
+            Prefs.isEnabled(this) &&
+            Settings.canDrawOverlays(this)
+        ) {
+            armForScreenOff(this)
+        }
+
         startWatchdog()
         return START_STICKY
     }
@@ -233,36 +247,7 @@ class WakeService : Service() {
         val shake = Prefs.isShakeEnabled(context)
         val air = Prefs.isAirWaveEnabled(context)
         val keys = Prefs.isVolumeWakeEnabled(context) || Prefs.isMediaButtonWakeEnabled(context)
-        if (lift || shake || air || keys) {
-            // Gesture/key modes: stay dark until one of the triggers fires.
-            // The partial wake lock keeps the CPU alive for sensor events and
-            // for the MediaSession volume callback.
-            ignoreNextScreenOn = false
-            liftArmed = true
-            acquireKeepAwake()
-
-            if (lift) {
-                liftEngine?.sensitivityDegrees = Prefs.getLiftSensitivity(context)
-                liftEngine?.start()
-                liftEngine?.arm()
-                TapLog.d("TAPWAK", "Armed raise-to-wake - overlay waits for the raise")
-            }
-            if (shake) {
-                shakeEngine?.sensitivity = Prefs.getShakeSensitivity(context)
-                shakeEngine?.start()
-                shakeEngine?.arm()
-            }
-            if (air) {
-                airWaveEngine?.sensitivity = Prefs.getAirWaveSensitivity(context)
-                airWaveEngine?.start()
-                airWaveEngine?.arm()
-            }
-            if (keys) {
-                volumeWakeSession?.activate()
-                TapLog.d("TAPWAK", "Volume/headset watch also active")
-            }
-            return
-        }
+        if (armForScreenOff(context)) return
 
         // Tap mode needs no wake lock: the overlay window itself turns the
         // screen back on and holds it while it is visible. Only this path shows
@@ -281,6 +266,50 @@ class WakeService : Service() {
             putExtra(OverlayActivity.EXTRA_WAKE_MODE, OverlayActivity.MODE_TAP)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    /**
+     * Arms the screen-off gesture/key watchers (raise, shake, air wave, volume).
+     * Used both when the screen turns off and when this service is (re)started
+     * while the screen is already off - for example after the system killed it
+     * during a long rest - so the rest keeps being watched instead of waiting
+     * for the next screen-off cycle. Returns true if anything was armed.
+     */
+    private fun armForScreenOff(context: Context): Boolean {
+        val lift = Prefs.isLiftEnabled(context)
+        val shake = Prefs.isShakeEnabled(context)
+        val air = Prefs.isAirWaveEnabled(context)
+        val keys = Prefs.isVolumeWakeEnabled(context) || Prefs.isMediaButtonWakeEnabled(context)
+        if (!lift && !shake && !air && !keys) return false
+
+        // Gesture/key modes: stay dark until one of the triggers fires.
+        // The partial wake lock keeps the CPU alive for sensor events and
+        // for the MediaSession volume callback.
+        ignoreNextScreenOn = false
+        liftArmed = true
+        acquireKeepAwake()
+
+        if (lift) {
+            liftEngine?.sensitivityDegrees = Prefs.getLiftSensitivity(context)
+            liftEngine?.start()
+            liftEngine?.arm()
+            TapLog.d("TAPWAK", "Armed raise-to-wake - overlay waits for the raise")
+        }
+        if (shake) {
+            shakeEngine?.sensitivity = Prefs.getShakeSensitivity(context)
+            shakeEngine?.start()
+            shakeEngine?.arm()
+        }
+        if (air) {
+            airWaveEngine?.sensitivity = Prefs.getAirWaveSensitivity(context)
+            airWaveEngine?.start()
+            airWaveEngine?.arm()
+        }
+        if (keys) {
+            volumeWakeSession?.activate()
+            TapLog.d("TAPWAK", "Volume/headset watch also active")
+        }
+        return true
     }
 
     /** Called by [LiftWakeEngine] when a flat-to-upright raise is detected. */
