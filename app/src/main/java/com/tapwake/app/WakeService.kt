@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 
@@ -45,9 +46,12 @@ class WakeService : Service() {
      * While the screen is off the CPU suspends unless something holds a partial
      * wake lock - and a suspended CPU delivers no accelerometer events, so the
      * raise would never be seen. This lock exists only for that window; it is
-     * bounded and refreshed so it cannot silently drain the battery.
+     * held indefinitely while armed and released only on disarm (wake, screen
+     * on, or service stop), so a long rest never leaves the CPU suspended
+     * mid-watch.
      */
     private var keepAwakeLock: PowerManager.WakeLock? = null
+    private var keepAwakeAcquiredAt = 0L
     private val keepAliveHandler = Handler(Looper.getMainLooper())
     private var keepAliveRunnable: Runnable? = null
     private var liftArmed = false
@@ -376,14 +380,16 @@ class WakeService : Service() {
      * be seen without this. It is bounded to [KEEPALIVE_WINDOW_MS] and refreshed
      * from [scheduleKeepAliveRefresh] while the watcher stays armed.
      */
-    private fun acquireKeepAwake() {
-        if (keepAwakeLock?.isHeld == true) return
+    private fun acquireKeepAwake(forceRenew: Boolean = false) {
+        if (!forceRenew && keepAwakeLock?.isHeld == true) return
+        keepAwakeLock?.let { if (it.isHeld) it.release() }
         val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
         keepAwakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "TapWake:keepAwake").apply {
             setReferenceCounted(false)
             acquire(KEEPALIVE_WINDOW_MS)
         }
-        TapLog.d("TAPWAK", "Partial wake lock acquired - CPU stays up for the accelerometer")
+        keepAwakeAcquiredAt = SystemClock.elapsedRealtime()
+        TapLog.d("TAPWAK", "Partial wake lock${if (forceRenew) " renewed" else ""} acquired - CPU stays up for the accelerometer")
     }
 
     private fun scheduleKeepAliveRefresh() {
@@ -391,8 +397,22 @@ class WakeService : Service() {
         val runnable = object : Runnable {
             override fun run() {
                 if (!liftArmed) return
-                acquireKeepAwake()
-                keepAliveHandler.postDelayed(this, KEEPALIVE_REFRESH_MS)
+                val now = SystemClock.elapsedRealtime()
+                // Renew only when the hold has lapsed or is nearing its bounded
+                // expiry: a live hold with time to spare is not re-acquired
+                // (fewer wake-lock re-acquisitions), and the lock never lapses
+                // while the watcher is armed, so accelerometer events keep
+                // arriving even after the phone has rested for hours.
+                if (keepAwakeLock?.isHeld != true ||
+                    now - keepAwakeAcquiredAt >= KEEPALIVE_WINDOW_MS - KEEPALIVE_REFRESH_MARGIN_MS) {
+                    acquireKeepAwake(forceRenew = true)
+                }
+                // Re-check comfortably before the bounded hold expires.
+                val nextDelay = if (keepAwakeLock?.isHeld == true) {
+                    val remaining = KEEPALIVE_WINDOW_MS - (SystemClock.elapsedRealtime() - keepAwakeAcquiredAt)
+                    remaining.coerceAtMost(KEEPALIVE_REFRESH_MS).coerceAtLeast(1_000L)
+                } else KEEPALIVE_REFRESH_MS
+                keepAliveHandler.postDelayed(this, nextDelay)
             }
         }
         keepAliveRunnable = runnable
@@ -404,6 +424,7 @@ class WakeService : Service() {
         keepAliveRunnable = null
         keepAwakeLock?.let { if (it.isHeld) it.release() }
         keepAwakeLock = null
+        keepAwakeAcquiredAt = 0L
     }
 
     /**
@@ -481,6 +502,9 @@ class WakeService : Service() {
 
         /** How often the sensor wake lock is re-acquired while the watcher is armed. */
         private const val KEEPALIVE_REFRESH_MS = 60_000L
+
+        /** How far before the bounded expiry the lock is renewed. */
+        private const val KEEPALIVE_REFRESH_MARGIN_MS = 10_000L
 
         /** Upper bound on any single wake-lock hold, so a stuck state cannot drain forever. */
         private const val KEEPALIVE_WINDOW_MS = 75_000L

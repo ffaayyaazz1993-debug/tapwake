@@ -68,6 +68,7 @@ class LiftWakeEngine(
     /* Rest tracking */
     private var restSince = 0L
     private var restAngle = 0f               // orientation when rest began (drift guard)
+    private var restAngleSeeded = false      // true once restAngle came from a real sample
     private var leftRestAt = 0L              // moment the phone left its rest pose
     private var moveMinAngle = Float.MAX_VALUE
     private var minAngleAt = 0L
@@ -95,7 +96,7 @@ class LiftWakeEngine(
             return
         }
         if (!listening) {
-            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI, 400_000)
+            sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 400_000)
             listening = true
             TapLog.d("TAPWAK", "Accelerometer listener registered")
         }
@@ -112,6 +113,13 @@ class LiftWakeEngine(
     fun arm() {
         armed = true
         resetState()
+        // Anchor the rest dwell at arm time instead of waiting for the first
+        // still sensor sample. A phone that has rested for hours must satisfy
+        // REST_DWELL_MS the instant it is picked up; recording restSince only
+        // motion has already begun leaves restDwell near zero and the wake is
+        // rejected as "never really set down" - exactly the slow-wake-after-
+        // long-rest failure.
+        restSince = SystemClock.elapsedRealtime()
         TapLog.d("TAPWAK", "Pickup watcher armed (sensitivity=${sensitivityDegrees} deg)")
     }
 
@@ -123,6 +131,7 @@ class LiftWakeEngine(
     private fun resetState() {
         restSince = 0L
         restAngle = 0f
+        restAngleSeeded = false
         leftRestAt = 0L
         moveMinAngle = Float.MAX_VALUE
         minAngleAt = 0L
@@ -146,6 +155,7 @@ class LiftWakeEngine(
         if (!keepRest) {
             restSince = 0L
             restAngle = 0f
+            restAngleSeeded = false
         }
     }
 
@@ -208,12 +218,17 @@ class LiftWakeEngine(
                 fireFlatWake(now)
                 return
             }
-            flatMoveSince = 0L
 
             // Stationary at ANY angle: a rest, not necessarily flat.
             if (restSince == 0L) {
                 restSince = now
+            }
+            if (!restAngleSeeded) {
+                // Seed the drift anchor from the first real sample. This must
+                // not disturb restSince, which arm() already anchored so a
+                // long rest survives into the pickup gesture.
                 restAngle = angle
+                restAngleSeeded = true
             } else if (abs(angle - restAngle) > REST_ANGLE_DRIFT_MAX) {
                 // Orientation drifted while "resting" (walking / pocket): re-anchor
                 // instead of accumulating dwell toward a false wake.
@@ -221,10 +236,13 @@ class LiftWakeEngine(
                 restAngle = angle
             }
             // A gesture attempt that petered out ends here; the rest pose stays valid.
-            leftRestAt = 0L
-            moveMinAngle = Float.MAX_VALUE
-            movePeakAngle = 0f
-            tiltedAway = false
+            // Guard each reset so a long stillness spell doesn't rewrite the same
+            // values on every accelerometer sample (state churn).
+            if (leftRestAt != 0L) leftRestAt = 0L
+            if (moveMinAngle != Float.MAX_VALUE) moveMinAngle = Float.MAX_VALUE
+            if (movePeakAngle != 0f) movePeakAngle = 0f
+            if (tiltedAway) tiltedAway = false
+            if (flatMoveSince != 0L) flatMoveSince = 0L
             return
         }
 
