@@ -15,16 +15,42 @@ import kotlin.math.sqrt
 /**
  * Fall-to-sleep state machine (F1 + F2).
  *
- * Chest/upright -> waist/low -> lock. The trigger is a downward/away rotation
- * (the long-axis pitch magnitude decreasing) while moving, then a settled
- * window at the waist orientation with low linear acceleration. The raise-to-
- * wake uses a different metric/threshold, and this engine has its own cooldown
- * after a lock/wake so the two cannot ping-pong.
+ * Chest/upright -> thigh/lower-waist -> lock. The trigger is a downward/away
+ * rotation (the long-axis pitch magnitude decreasing) while moving, then a
+ * settled window at the waist orientation with low linear acceleration. The
+ * raise-to-wake uses a different metric/threshold, and this engine has its own
+ * cooldown after a lock/wake so the two cannot ping-pong.
  *
- * States: IDLE -> FALL_CANDIDATE -> SETTLED_LOCKED -> COOLDOWN; IDLE ->
+ * Calibration (right-handed thigh/lower-waist band, observed):
+ *   pitch ~ -50 deg, roll -20..-30 deg, tilt 50-60 deg - SOFT ZONE, not a
+ *   hard-coded single-hand lock. The engine gates on pitch magnitude + tilt
+ *   (angle); it does NOT filter roll, so right-handed holds (-20..-30) are
+ *   not dropped.
+ *
+ * Primary lock gate (do not replace with a static angle): relative pitch
+ * delta (fallDelta) + low linear acceleration + settled window 600-1200 ms
+ * (default 800). The band above is reference/soft; the gate stays dynamic.
+ *
+ * False-positive guardrails: cooldown 3-5 s after a lock/wake (default 4 s)
+ * + hysteresis (the fall threshold != the raise/wake threshold) to separate
+ * sitting/pocket/chair transitions from an active chest-to-thigh fall.
+ * lockNow() stays gated by Device Admin/DPO; otherwise dim + one prompt +
+ * OS timeout fallback (FallSleepLock).
+ *
+ * States: IDLE -> FALL_CANDIDATE -> COOLDOWN (the settled lock); IDLE ->
  * COOLDOWN on a wake via noteWake(). Aborts: pitch reversal (raising back),
  * sustained motion without a settle (walking/pocket), invalid samples
  * (freefall/garbage).
+ *
+ * Verification (see logs): 3-5 real right-handed chest -> thigh/mid-thigh
+ * lowering cycles + 3 sitting/walking controls. Report ONLY:
+ *   - false-lock count (locks on the controls/sitting that are not real falls),
+ *   - lock latency (Fall candidate -> Fall settled/locking, from the TapLog
+ *     timestamps; the settle window is included).
+ * Log lines: "Fall candidate: ...", "Fall settled (...) -> locking", and
+ * "Fall aborted: ..." (false candidates); the cooldown lines. The actual
+ * 3-5 cycles/3 controls are a physical run (the user/device) - read the
+ * counts/latency from logcat; do not hardcode a single-hand angle.
  */
 class FallSleepEngine(
     context: Context,
@@ -361,7 +387,7 @@ class FallSleepEngine(
 
         const val MIN_FALL_THRESHOLD_DEGREES = 60f
         const val MAX_FALL_THRESHOLD_DEGREES = 90f
-        const val DEFAULT_FALL_THRESHOLD_DEGREES = 75f
+        const val DEFAULT_FALL_THRESHOLD_DEGREES = 60f
         const val MIN_FALL_DELTA_DEGREES = 10f
         const val MAX_FALL_DELTA_DEGREES = 40f
         const val DEFAULT_FALL_DELTA_DEGREES = 20f
