@@ -1,5 +1,6 @@
 package com.tapwake.app
 
+import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -55,17 +56,21 @@ object FallSleepLock {
 
     fun lock(context: Context) {
         val admin = isAdminActive(context)
+        val kgm = context.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val kgLocked = kgm?.let { runCatching { it.isKeyguardLocked }.getOrDefault(false) } ?: false
         if (admin) {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             if (dpm != null) {
-                val ok = runCatching { dpm.lockNow(); true }.getOrDefault(false)
-                if (ok) {
-                    TapLog.d("TAPWAK", "LOCK|adminActive=true lockNow=ok")
+                try {
+                    dpm.lockNow()
+                    TapLog.d("TAPWAK", "LOCK|adminActive=true lockNow=ok keyguardLocked=$kgLocked")
                     return
+                } catch (e: Exception) {
+                    TapLog.w("TAPWAK", "LOCK|adminActive=true lockNow=EXCEPTION ${e.javaClass.simpleName}: ${e.message} keyguardLocked=$kgLocked")
                 }
             }
         }
-        TapLog.w("TAPWAK", "LOCK|adminActive=$admin -> dim + prompt fallback")
+        TapLog.w("TAPWAK", "LOCK|adminActive=$admin -> dim + prompt fallback keyguardLocked=$kgLocked")
         fallback(context)
     }
 
