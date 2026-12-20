@@ -15,30 +15,35 @@ import kotlin.math.sqrt
 /**
  * Fall-to-sleep state machine (F1 + F2).
  *
- * Chest/upright -> thigh/lower-waist -> lock. The trigger is a downward/away
- * rotation (the long-axis pitch magnitude decreasing) while moving, then a
- * settled window at the waist orientation with low linear acceleration. The
+ * Chest/upright -> thigh/lower-waist -> lock. The trigger is the phone being
+ * in the calibration band (pitch/roll/tilt magnitudes) while moving, then a
+ * settled window at that orientation with low linear acceleration. The
  * raise-to-wake uses a different metric/threshold, and this engine has its own
  * cooldown after a lock/wake so the two cannot ping-pong.
  *
+ * Candidate band (right-handed mid-thigh, sign-safe via abs()):
+ *   abs(pitch) > 35 deg, abs(roll) >= 40 deg (small tolerance below 40),
+ *   tilt > 50 deg. Both + and - orientations match cleanly because the gate
+ *   uses magnitudes only.
+ *
  * Calibration (right-handed thigh/lower-waist band, observed):
  *   pitch ~ -50 deg, roll -20..-30 deg, tilt 50-60 deg - SOFT ZONE, not a
- *   hard-coded single-hand lock. The engine gates on pitch magnitude + tilt
- *   (angle); it does NOT filter roll, so right-handed holds (-20..-30) are
- *   not dropped.
+ *   hard-coded single-hand lock. The engine gates on pitch magnitude + roll
+ *   magnitude + tilt (angle); it does NOT over-filter roll, so right-handed
+ *   holds (-20..-30) are not dropped.
  *
- * Primary lock gate (do not replace with a static angle): relative pitch
- * delta (fallDelta) + low linear acceleration + settled window 600-1200 ms
- * (default 800). The band above is reference/soft; the gate stays dynamic.
+ * Primary lock gate: candidate band entry + relative motion + low linear
+ * acceleration + settled window 600-1200 ms (default 800). The band above is
+ * reference/soft; the gate stays dynamic (no static single-hand angle).
  *
  * False-positive guardrails: cooldown 3-5 s after a lock/wake (default 4 s)
- * + hysteresis (the fall threshold != the raise/wake threshold) to separate
+ * + hysteresis (the fall band != the raise/wake threshold) to separate
  * sitting/pocket/chair transitions from an active chest-to-thigh fall.
  * lockNow() stays gated by Device Admin/DPO; otherwise dim + one prompt +
  * OS timeout fallback (FallSleepLock).
  *
  * States: IDLE -> FALL_CANDIDATE -> COOLDOWN (the settled lock); IDLE ->
- * COOLDOWN on a wake via noteWake(). Aborts: pitch reversal (raising back),
+ * COOLDOWN on a wake via noteWake(). Aborts: leaving the band (raising back),
  * sustained motion without a settle (walking/pocket), invalid samples
  * (freefall/garbage).
  *
@@ -80,25 +85,20 @@ class FallSleepEngine(
     private var restSeeded = false
     private var restAnchorAt = 0L
 
-    // Fall candidate: pitch magnitude decreasing past the threshold/delta.
+    // Fall candidate: band entry (pitch/roll/tilt magnitudes) while moving.
     private var candidateSince = 0L
     private var candidateMinPitch = Float.MAX_VALUE
+    private var candidateMinRoll = Float.MAX_VALUE
 
-    // Settle: stable orientation + low linear acceleration for settleMs.
+    // Settle: stable band + low linear acceleration for settleMs.
     private var settleSince = 0L
     private var settlePitch = 0f
+    private var settleRoll = 0f
     private var settleAngle = 0f
 
     private var cooldownUntil = 0L
-
-    var fallThresholdDegrees: Float = DEFAULT_FALL_THRESHOLD_DEGREES
-        set(value) { field = value.coerceIn(MIN_FALL_THRESHOLD_DEGREES, MAX_FALL_THRESHOLD_DEGREES) }
-    var fallDeltaDegrees: Float = DEFAULT_FALL_DELTA_DEGREES
-        set(value) { field = value.coerceIn(MIN_FALL_DELTA_DEGREES, MAX_FALL_DELTA_DEGREES) }
     var settleMs: Long = DEFAULT_SETTLE_MS
-        set(value) { field = value.coerceIn(MIN_SETTLE_MS, MAX_SETTLE_MS) }
     var cooldownMs: Long = DEFAULT_COOLDOWN_MS
-        set(value) { field = value.coerceIn(MIN_COOLDOWN_MS, MAX_COOLDOWN_MS) }
 
     fun start() {
         val sensor = accelerometer ?: run {
@@ -164,7 +164,7 @@ class FallSleepEngine(
         resetState()
         TapLog.d(
             "TAPWAK",
-            "Fall watcher armed (threshold=${fallThresholdDegrees} delta=${fallDeltaDegrees} settle=${settleMs}ms cooldown=${cooldownMs}ms)"
+            "Fall watcher armed (pitch>${NEW_FALL_PITCH_MIN_DEGREES} roll>=${NEW_FALL_ROLL_MIN_DEGREES - NEW_FALL_ROLL_TOLERANCE_DEGREES} tilt>${NEW_FALL_TILT_MIN_DEGREES} settle=${settleMs}ms cooldown=${cooldownMs}ms)"
         )
     }
 
@@ -181,8 +181,10 @@ class FallSleepEngine(
         restAnchorAt = 0L
         candidateSince = 0L
         candidateMinPitch = Float.MAX_VALUE
+        candidateMinRoll = Float.MAX_VALUE
         settleSince = 0L
         settlePitch = 0f
+        settleRoll = 0f
         settleAngle = 0f
         gravityReady = false
         invalidStreak = 0
@@ -197,11 +199,11 @@ class FallSleepEngine(
         }
     }
 
-    /** Debug/test: force the settled-lock path (simulate chest->waist lock). */
+    /** Debug/test: force the settled-lock path (simulate chest->thigh lock). */
     fun simulateLock() {
         if (!armed) return
         if (state != State.IDLE && state != State.FALL_CANDIDATE) return
-        doLock(SystemClock.elapsedRealtime(), 0f, 0f, simulated = true)
+        doLock(SystemClock.elapsedRealtime(), 0f, 0f, 0f, simulated = true)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
@@ -214,6 +216,7 @@ class FallSleepEngine(
             state = State.IDLE
             candidateSince = 0L
             candidateMinPitch = Float.MAX_VALUE
+            candidateMinRoll = Float.MAX_VALUE
             settleSince = 0L
         }
         lastSensorEventAt = now
@@ -254,6 +257,8 @@ class FallSleepEngine(
         val gz = gravity[2]
         val pitch = Math.toDegrees(Math.atan2(-gy.toDouble(), Math.sqrt((gx * gx + gz * gz).toDouble()))).toFloat()
         val pitchMag = abs(pitch)
+        val roll = Math.toDegrees(Math.atan2(gx.toDouble(), gz.toDouble())).toFloat()
+        val rollMag = abs(roll)
 
         val dx = raw[0] - gravity[0]
         val dy = raw[1] - gravity[1]
@@ -266,18 +271,21 @@ class FallSleepEngine(
                     if (settleSince == 0L) {
                         settleSince = now
                         settlePitch = pitchMag
+                        settleRoll = rollMag
                         settleAngle = angle
                     } else {
                         val stable = abs(pitchMag - settlePitch) <= SETTLE_BAND_DEGREES &&
+                            abs(rollMag - settleRoll) <= SETTLE_BAND_DEGREES &&
                             abs(angle - settleAngle) <= SETTLE_BAND_DEGREES
                         if (stable) {
-                            if (now - settleSince >= settleMs && isFallComplete(candidateMinPitch)) {
-                                doLock(now, candidateMinPitch, angle)
+                            if (now - settleSince >= settleMs && inBand(candidateMinPitch, candidateMinRoll, angle)) {
+                                doLock(now, candidateMinPitch, candidateMinRoll, angle)
                                 return
                             }
                         } else {
                             settleSince = now
                             settlePitch = pitchMag
+                            settleRoll = rollMag
                             settleAngle = angle
                         }
                     }
@@ -304,6 +312,7 @@ class FallSleepEngine(
                     }
                     candidateSince = 0L
                     candidateMinPitch = Float.MAX_VALUE
+                    candidateMinRoll = Float.MAX_VALUE
                     settleSince = 0L
                 }
                 State.COOLDOWN -> Unit
@@ -315,13 +324,13 @@ class FallSleepEngine(
         if (restSince == 0L) return
 
         if (state == State.IDLE) {
-            val falling = pitchMag < restPitch - fallDeltaDegrees && pitchMag < fallThresholdDegrees
-            if (falling) {
+            if (inBand(pitchMag, rollMag, angle)) {
                 state = State.FALL_CANDIDATE
                 candidateSince = now
                 candidateMinPitch = pitchMag
+                candidateMinRoll = rollMag
                 settleSince = 0L
-                TapLog.d("TAPWAK", "Fall candidate: rest ${restPitch} -> ${pitchMag} deg pitch, angle $angle")
+                TapLog.d("TAPWAK", "Fall candidate: band pitch ${pitchMag} roll ${rollMag} tilt $angle")
             } else if (abs(pitchMag - restPitch) > REST_ANGLE_DRIFT_MAX) {
                 // Walking/pocket: re-anchor the rest, never a fall lock.
                 restSince = now
@@ -330,12 +339,13 @@ class FallSleepEngine(
                 restAnchorAt = now
             }
         } else if (state == State.FALL_CANDIDATE) {
-            if (pitchMag > candidateMinPitch + FALL_REVERSAL_EPSILON) {
+            if (!inBand(pitchMag, rollMag, angle)) {
                 resetMotion(keepRest = true)
-                TapLog.d("TAPWAK", "Fall aborted: pitch reversed (raising back)")
+                TapLog.d("TAPWAK", "Fall aborted: left band (pitch ${pitchMag} roll ${rollMag} tilt $angle)")
                 return
             }
             if (pitchMag < candidateMinPitch) candidateMinPitch = pitchMag
+            if (rollMag < candidateMinRoll) candidateMinRoll = rollMag
             if (now - candidateSince > MOTION_CAP_MS) {
                 resetMotion(keepRest = true)
                 TapLog.d("TAPWAK", "Fall aborted: sustained motion without settle (walking?)")
@@ -343,16 +353,19 @@ class FallSleepEngine(
         }
     }
 
-    private fun isFallComplete(pitchMag: Float): Boolean =
-        pitchMag < fallThresholdDegrees && (restPitch - pitchMag) >= fallDeltaDegrees
+    /** Sign-safe band test: magnitudes only, so + and - orientations match. */
+    private fun inBand(pitchMag: Float, rollMag: Float, angle: Float): Boolean =
+        pitchMag > NEW_FALL_PITCH_MIN_DEGREES &&
+            rollMag >= NEW_FALL_ROLL_MIN_DEGREES - NEW_FALL_ROLL_TOLERANCE_DEGREES &&
+            angle > NEW_FALL_TILT_MIN_DEGREES
 
-    private fun doLock(now: Long, pitchMag: Float, angle: Float, simulated: Boolean = false) {
+    private fun doLock(now: Long, pitchMag: Float, rollMag: Float, angle: Float, simulated: Boolean = false) {
         state = State.COOLDOWN
         cooldownUntil = now + cooldownMs
         armed = false
         TapLog.d(
             "TAPWAK",
-            "${if (simulated) "Simulated" else "Fall"} settled (pitch ${pitchMag}°, angle ${angle}°) -> locking; cooldown ${cooldownMs}ms"
+            "${if (simulated) "Simulated" else "Fall"} settled (pitch ${pitchMag}°, roll ${rollMag}°, tilt ${angle}°) -> locking; cooldown ${cooldownMs}ms"
         )
         onLock()
     }
@@ -360,8 +373,10 @@ class FallSleepEngine(
     private fun resetMotion(keepRest: Boolean) {
         candidateSince = 0L
         candidateMinPitch = Float.MAX_VALUE
+        candidateMinRoll = Float.MAX_VALUE
         settleSince = 0L
         settlePitch = 0f
+        settleRoll = 0f
         settleAngle = 0f
         if (!keepRest) {
             restSince = 0L
@@ -383,14 +398,13 @@ class FallSleepEngine(
         private const val REST_ANGLE_DRIFT_MAX = 20f
         private const val REST_REANCHOR_MS = 30_000L
         private const val MOTION_CAP_MS = 2_000L
-        private const val FALL_REVERSAL_EPSILON = 3f
 
-        const val MIN_FALL_THRESHOLD_DEGREES = 60f
-        const val MAX_FALL_THRESHOLD_DEGREES = 90f
-        const val DEFAULT_FALL_THRESHOLD_DEGREES = 60f
-        const val MIN_FALL_DELTA_DEGREES = 10f
-        const val MAX_FALL_DELTA_DEGREES = 40f
-        const val DEFAULT_FALL_DELTA_DEGREES = 20f
+        /** Candidate band: abs(pitch) > 35, abs(roll) >= 40 (tolerance below), tilt > 50. */
+        const val NEW_FALL_PITCH_MIN_DEGREES = 35f
+        const val NEW_FALL_ROLL_MIN_DEGREES = 40f
+        const val NEW_FALL_ROLL_TOLERANCE_DEGREES = 3f
+        const val NEW_FALL_TILT_MIN_DEGREES = 50f
+
         const val MIN_SETTLE_MS = 600L
         const val MAX_SETTLE_MS = 1_200L
         const val DEFAULT_SETTLE_MS = 800L
