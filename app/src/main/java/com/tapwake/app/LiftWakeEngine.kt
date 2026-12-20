@@ -116,7 +116,7 @@ class LiftWakeEngine(
     }
 
     private fun registerAccelerometer(sensor: Sensor) {
-        sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 400_000)
+        sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 0)
         listening = true
     }
 
@@ -332,8 +332,8 @@ class LiftWakeEngine(
         }
 
         if (leftRestAt == 0L) {
-            leftRestAt = now
-            moveMinAngle = angle
+                    leftRestAt = now
+                    moveMinAngle = angle
             minAngleAt = now
             movePeakAngle = angle
             tiltedAway = false
@@ -387,9 +387,9 @@ class LiftWakeEngine(
         abortGesture(keepRest = false)
 
         if (restDwell < REST_DWELL_MS) return          // never really set down
-        if (riseDuration > LIFT_WINDOW_MS) return      // too slow to be a pickup
-        if (rate < MIN_LIFT_RATE) return               // a slow lean, not a lift
-        if (now - lastTiltWakeAt < DEBOUNCE_MS) return // per-path debounce
+                if (riseDuration > LIFT_WINDOW_MS) return      // too slow to be a pickup
+                if (rate < MIN_LIFT_RATE) return               // a slow lean, not a lift
+                if (now - lastTiltWakeAt < DEBOUNCE_MS) return // per-path debounce
 
         lastTiltWakeAt = now
         armed = false

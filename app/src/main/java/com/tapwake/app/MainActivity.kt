@@ -170,10 +170,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            item(key = "toggle-double-tap") {
-                ToggleRow(
-                    title = "Double-tap to wake",
-                    subtitle = if (canOverlay) "Watching for the screen going off" else "Needs overlay permission first",
+            item(key = "toggle-screen-dim") {
+                            ToggleRow(
+                                title = "Screen Dim",
+                                subtitle = if (canOverlay) "Dims after 30s; double tap wakes" else "Needs overlay permission first",
                     checked = enabled,
                     onChange = { wanted ->
                         if (wanted && !canOverlay) {
@@ -192,15 +192,16 @@ class MainActivity : ComponentActivity() {
             item(key = "toggle-raise-to-wake") {
                 ToggleRow(
                     title = "Raise to wake",
-                    subtitle = "The screen wakes directly - no black screen, no glow. The real lock screen appears",
+                    subtitle = "The screen wakes directly - no black screen, no glow. The real lock screen appears" +
+                        if (batteryOptimizationsIgnored) " • Battery: Unrestricted" else " • Battery optimization ON - exempt TapWake",
                     checked = liftEnabled,
                     onChange = { value ->
-                        liftEnabled = value
-                        scope.launch {
-                            withContext(Dispatchers.IO) { PrefsAsync.setLiftEnabled(context, value) }
-                            WakeService.sync(context)
-                        }
-                    }
+                                            liftEnabled = value
+                                            scope.launch {
+                                                withContext(Dispatchers.IO) { PrefsAsync.setLiftEnabled(context, value) }
+                                                if (value) WakeService.start(context) else WakeService.sync(context)
+                                            }
+                                        }
                 )
             }
 
@@ -259,7 +260,7 @@ class MainActivity : ComponentActivity() {
             item(key = "toggle-volume-keys") {
                 ToggleRow(
                     title = "Volume keys to wake",
-                    subtitle = "Pressing volume up or down lights the screen directly, at normal brightness",
+                    subtitle = if (volumeAccessEnabled) "Pressing volume up or down lights the screen directly, at normal brightness" else "Enable TapWake in Settings > Accessibility for volume keys",
                     checked = volumeWake,
                     onChange = { value ->
                         volumeWake = value

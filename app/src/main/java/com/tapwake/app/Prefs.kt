@@ -6,7 +6,9 @@ import kotlinx.coroutines.withContext
 
 object Prefs {
     const val NAME = "tapwake"
-    const val KEY_ENABLED = "enabled"
+    const val KEY_SCREEN_DIM = "screen_dim_enabled"
+    private const val LEGACY_ENABLED = "enabled"
+    private const val LEGACY_DOUBLE_TAP = "double_tap_enabled"
     const val KEY_CHARGING_ONLY = "charging_only"
     const val KEY_LIFT_ENABLED = "lift_enabled"
     const val KEY_LIFT_BRIGHTNESS = "lift_brightness"
@@ -22,8 +24,17 @@ object Prefs {
     const val KEY_TILT_LOCK_ENABLED = "tilt_lock_enabled"
     const val KEY_TILT_LOCK_ANGLE = "tilt_lock_angle"
 
-    fun isEnabled(context: Context): Boolean =
-        prefs(context).getBoolean(KEY_ENABLED, true)
+    fun isEnabled(context: Context): Boolean {
+            val p = prefs(context)
+            if (p.contains(KEY_SCREEN_DIM)) return p.getBoolean(KEY_SCREEN_DIM, true)
+            val legacy = when {
+                p.contains(LEGACY_ENABLED) -> p.getBoolean(LEGACY_ENABLED, true)
+                p.contains(LEGACY_DOUBLE_TAP) -> p.getBoolean(LEGACY_DOUBLE_TAP, true)
+                else -> true
+            }
+            p.edit().putBoolean(KEY_SCREEN_DIM, legacy).apply()
+            return legacy
+        }
 
     /** True when any mode needs the foreground screen-off watcher service. */
     fun isWakeServiceEnabled(context: Context): Boolean =
@@ -35,8 +46,8 @@ object Prefs {
             isAirWaveEnabled(context)
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
-    }
+            prefs(context).edit().putBoolean(KEY_SCREEN_DIM, enabled).apply()
+        }
 
     fun isChargingOnly(context: Context): Boolean =
         prefs(context).getBoolean(KEY_CHARGING_ONLY, false)
