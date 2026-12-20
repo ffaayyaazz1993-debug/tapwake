@@ -7,11 +7,13 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
-import android.view.Choreographer
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,16 +23,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,8 +40,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,8 +109,8 @@ class MainActivity : ComponentActivity() {
         // Read all Prefs once on a background thread at composition start -
         // instead of ~15 synchronous reads on the main thread during composition.
         val prefs = remember(context) { HomeScreenPrefs(context) }
-        LaunchedEffect(Unit) {
-            scope.launch { prefs.load() }
+        LaunchedEffect(prefs) {
+            prefs.load()
         }
 
         var enabled by prefs.enabled
@@ -123,28 +127,6 @@ class MainActivity : ComponentActivity() {
         var airSensitivity by prefs.airSensitivity
         var tiltLock by prefs.tiltLock
         var tiltLockAngle by prefs.tiltLockAngle
-        var airDebug by remember { mutableStateOf("") }
-
-        val jankMonitor = remember { JankMonitor() }
-        DisposableEffect(Unit) {
-            jankMonitor.start()
-            onDispose { jankMonitor.stop() }
-        }
-
-        // Proximity debug readout: refreshed every 400 ms while air wave is on.
-        // `isActive` makes the loop cancellation-safe when the user toggles air
-        // wave off mid-scroll (the effect key changes and the coroutine is
-        // cancelled mid-delay instead of leaking), and `airDebug` is cleared on
-        // exit. The text is only written when it actually changed, so a steady
-        // sensor does not force continuous recomposition.
-        LaunchedEffect(airWave) {
-            while (isActive && airWave) {
-                val text = airWaveDebugText()
-                if (text != airDebug) airDebug = text
-                delay(400L)
-            }
-            airDebug = ""
-        }
 
         // Slider writes are debounced (300 ms after the last drag frame) and the
         // actual SharedPreferences commit runs on Dispatchers.IO, so rapid drags
@@ -186,7 +168,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            item(key = "toggle-double-tap::enabled=$enabled::canOverlay=$canOverlay") {
+            item(key = "toggle-double-tap") {
                 ToggleRow(
                     title = "Double-tap to wake",
                     subtitle = if (canOverlay) "Watching for the screen going off" else "Needs overlay permission first",
@@ -205,7 +187,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            item(key = "toggle-raise-to-wake::liftEnabled=$liftEnabled::enabled=$enabled") {
+            item(key = "toggle-raise-to-wake") {
                 ToggleRow(
                     title = "Raise to wake",
                     subtitle = "The screen wakes directly - no black screen, no glow. The real lock screen appears",
@@ -221,7 +203,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (liftEnabled) {
-                item(key = "lift-sliders::liftEnabled=$liftEnabled") {
+                item(key = "lift-sliders") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -272,7 +254,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            item(key = "toggle-volume-keys::volumeWake=$volumeWake") {
+            item(key = "toggle-volume-keys") {
                 ToggleRow(
                     title = "Volume keys to wake",
                     subtitle = "Pressing volume up or down lights the screen directly, at normal brightness",
@@ -287,7 +269,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            item(key = "toggle-shake-wake::shakeWake=$shakeWake") {
+            item(key = "toggle-shake-wake") {
                 ToggleRow(
                     title = "Shake to wake",
                     subtitle = "Shake the phone while the screen is off to light it directly, at normal brightness",
@@ -303,7 +285,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (shakeWake) {
-                item(key = "shake-sliders::shakeWake=$shakeWake") {
+                item(key = "shake-sliders") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -339,7 +321,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            item(key = "toggle-air-wave::airWave=$airWave") {
+            item(key = "toggle-air-wave") {
                 ToggleRow(
                     title = "Air wave to wake",
                     subtitle = "Wave your hand over the proximity sensor while the screen is off",
@@ -355,7 +337,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (airWave) {
-                item(key = "air-wave::airWave=$airWave") {
+                item(key = "air-wave") {
                     val sensorInfo = remember { AirWaveEngine.info(context) }
                     Column(
                         modifier = Modifier
@@ -400,18 +382,12 @@ class MainActivity : ComponentActivity() {
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (airDebug.isNotBlank()) {
-                            Text(
-                                airDebug,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        AirWaveDebugText()
                     }
                 }
             }
 
-            item(key = "toggle-headset-button::mediaButtonWake=$mediaButtonWake") {
+            item(key = "toggle-headset-button") {
                 ToggleRow(
                     title = "Headset button to wake",
                     subtitle = "Play/pause on wired or Bluetooth headphones wakes the screen",
@@ -423,7 +399,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            item(key = "toggle-charger-wake::chargerWake=$chargerWake") {
+            item(key = "toggle-charger-wake") {
                 ToggleRow(
                     title = "Charger to wake",
                     subtitle = "Plugging in the USB cable lights the screen",
@@ -435,7 +411,7 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            item(key = "toggle-tilt-lock::tiltLock=$tiltLock") {
+            item(key = "toggle-tilt-lock") {
                 ToggleRow(
                     title = "Lean back to lock",
                     subtitle = "After holding it upright, lean the phone back past the angle to lock the screen",
@@ -452,7 +428,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (tiltLock) {
-                item(key = "tilt-lock::tiltLock=$tiltLock") {
+                item(key = "tilt-lock") {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -496,7 +472,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (volumeWake && !volumeAccessEnabled) {
-                item(key = "volume-access-card::volumeWake=$volumeWake::volumeAccessEnabled=$volumeAccessEnabled") {
+                item(key = "volume-access-card") {
                     Surface(
                         tonalElevation = 2.dp,
                         shape = MaterialTheme.shapes.medium,
@@ -524,7 +500,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (liftEnabled && !batteryOptimizationsIgnored) {
-                item(key = "battery-optimization::liftEnabled=$liftEnabled::batteryOptimizationsIgnored=$batteryOptimizationsIgnored") {
+                item(key = "battery-optimization") {
                     Surface(
                         tonalElevation = 2.dp,
                         shape = MaterialTheme.shapes.medium,
@@ -551,19 +527,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Choreographer frame-drop readout: jank count only rises on slow
-            // frames, interval updates are throttled to a few times per second.
-            item(key = "frame-monitor") {
-                Text(
-                    "Frame monitor: ${jankMonitor.frameIntervalMs.value} ms frame · " +
-                        "${jankMonitor.jankCount.value} jank · ${jankMonitor.droppedFrames.value} dropped",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.height(16.dp))
-            }
-
-            item(key = "toggle-charging-only::chargingOnly=$chargingOnly") {
+            item(key = "toggle-charging-only") {
                 ToggleRow(
                     title = "Only while charging",
                     subtitle = "Keep daily battery drain at zero - the watcher runs only when plugged in",
@@ -626,14 +590,32 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun airWaveDebugText(): String =
-        if (AirWaveDebug.eventCount == 0) {
-            "Proximity events: 0 - wave over the sensor while the screen is off"
-        } else {
-            "Proximity events: ${AirWaveDebug.eventCount} · value=" +
-                "%.1f".format(AirWaveDebug.lastValue) +
-                " · ${if (AirWaveDebug.lastNear) "near" else "far"}"
+    @Composable
+    private fun AirWaveDebugText() {
+        // Scoped to the air-wave item: its own LaunchedEffect + own state, so a
+        // 400 ms tick only recomposes the air-wave section, not the whole screen.
+        var debug by remember { mutableStateOf("") }
+        LaunchedEffect(Unit) {
+            while (isActive) {
+                val text = if (AirWaveDebug.eventCount == 0) {
+                    "Proximity events: 0 - wave over the sensor while the screen is off"
+                } else {
+                    "Proximity events: ${AirWaveDebug.eventCount} · value=" +
+                        "%.1f".format(AirWaveDebug.lastValue) +
+                        " · ${if (AirWaveDebug.lastNear) "near" else "far"}"
+                }
+                if (text != debug) debug = text
+                delay(400L)
+            }
         }
+        if (debug.isNotBlank()) {
+            Text(
+                debug,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
 
     @Composable
     private fun PermissionCard(onClick: () -> Unit) {
@@ -663,23 +645,57 @@ class MainActivity : ComponentActivity() {
         checked: Boolean,
         onChange: (Boolean) -> Unit
     ) {
-        Row(
+        Surface(
+            onClick = { onChange(!checked) },
+            shape = RoundedCornerShape(12.dp),
+            color = if (checked) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+            border = BorderStroke(
+                1.5.dp,
+                if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+            ),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(vertical = 4.dp)
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge)
-                if (subtitle != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
                     Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (checked) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
                     )
+                    if (subtitle != null) {
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (checked) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                    modifier = Modifier
+                        .height(36.dp)
+                        .width(36.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        Text(
+                            if (checked) "\u2713" else "\u2715",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
-            Switch(checked = checked, onCheckedChange = onChange)
         }
     }
 
@@ -813,73 +829,23 @@ class MainActivity : ComponentActivity() {
      * whenever a newer value arrives, so only the last value is persisted.
      */
     @Composable
-    fun <T> rememberDebounceWriter(delayMillis: Long = 300, onWrite: suspend (T) -> Unit): (T) -> Unit {
+    fun <T> rememberDebounceWriter(delayMillis: Long = PREFS_WRITE_DEBOUNCE_MS, onWrite: suspend (T) -> Unit): (T) -> Unit {
         val writerScope = rememberCoroutineScope()
-        var job by remember { mutableStateOf<Job?>(null) }
+        val pendingJob = remember { arrayOfNulls<Job>(1) }
         val latestWrite = rememberUpdatedState(onWrite)
-        DisposableEffect(job) { onDispose { job?.cancel() } }
-        return { value ->
-            job?.cancel()
-            job = writerScope.launch {
-                delay(delayMillis)
-                withContext(Dispatchers.IO) { latestWrite.value }
-            }
+        DisposableEffect(Unit) {
+            onDispose { pendingJob[0]?.cancel() }
         }
-    }
-
-    /**
-     * Choreographer-based frame-drop monitor. Posts a frame callback on every
-     * Choreographer pulse and counts intervals above JANK_THRESHOLD_NS as dropped
-     * frames. Counters and the latest interval are exposed as state so the UI can
-     * surface jank without blocking the main thread.
-     */
-    class JankMonitor {
-        private val choreographer = Choreographer.getInstance()
-        private val _jankCount = mutableStateOf(0)
-        val jankCount: State<Int> = _jankCount
-        private val _frameIntervalMs = mutableStateOf(0L)
-        val frameIntervalMs: State<Long> = _frameIntervalMs
-        private val _droppedFrames = mutableStateOf(0L)
-        val droppedFrames: State<Long> = _droppedFrames
-
-        private var lastFrameTimeNanos = -1L
-        private var lastIntervalNs = 0L
-        private var lastStatsFrameNanos = 0L
-
-        private val callback = object : Choreographer.FrameCallback {
-            override fun doFrame(frameTimeNanos: Long) {
-                if (lastFrameTimeNanos >= 0L) {
-                    val intervalNs = frameTimeNanos - lastFrameTimeNanos
-                    lastIntervalNs = intervalNs
-                    if (intervalNs > JANK_THRESHOLD_NS) {
-                        _jankCount.value = _jankCount.value + 1
-                        _droppedFrames.value = _droppedFrames.value + (intervalNs / FRAME_BUDGET_NS - 1)
-                        _frameIntervalMs.value = intervalNs / 1_000_000L
-                    } else if (frameTimeNanos - lastStatsFrameNanos >= STATS_REFRESH_NS) {
-                        lastStatsFrameNanos = frameTimeNanos
-                        _frameIntervalMs.value = intervalNs / 1_000_000L
-                    }
+        return remember(writerScope, delayMillis) {
+            { value: T ->
+                pendingJob[0]?.cancel()
+                pendingJob[0] = writerScope.launch {
+                    delay(delayMillis)
+                    latestWrite.value(value)
                 }
-                lastFrameTimeNanos = frameTimeNanos
-                choreographer.postFrameCallback(this)
             }
         }
-
-        fun start() {
-            lastFrameTimeNanos = -1L
-            lastStatsFrameNanos = 0L
-            choreographer.postFrameCallback(callback)
-        }
-
-        fun stop() {
-            choreographer.removeFrameCallback(callback)
-            lastFrameTimeNanos = -1L
-        }
-
-        companion object {
-            private const val JANK_THRESHOLD_NS = 24_000_000L // > ~24 ms is visible jank at 60 fps
-            private const val FRAME_BUDGET_NS = 16_666_666L
-            private const val STATS_REFRESH_NS = 250_000_000L // throttle interval-state updates to ~4/s
-        }
     }
+
+
 }

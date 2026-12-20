@@ -387,17 +387,19 @@ class WakeService : Service() {
     }
 
     private fun onScreenOn() {
-        if (ignoreNextScreenOn) {
-            ignoreNextScreenOn = false
-            return
-        }
+        val wasSelfWake = ignoreNextScreenOn
+        ignoreNextScreenOn = false
+
+        // These sensors are only needed while the display is off. Stop their
+        // listeners on screen-on instead of leaving no-op callbacks on the UI thread.
         liftArmed = false
         releaseKeepAwake()
         volumeWakeSession?.deactivate()
-        liftEngine?.disarm()
-        shakeEngine?.disarm()
-        airWaveEngine?.disarm()
-        OverlayActivity.finishActive()
+        liftEngine?.stop()
+        shakeEngine?.stop()
+        airWaveEngine?.stop()
+
+        if (!wasSelfWake) OverlayActivity.finishActive()
     }
 
     /**
