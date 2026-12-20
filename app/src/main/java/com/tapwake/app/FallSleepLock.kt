@@ -3,15 +3,16 @@ package com.tapwake.app
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.admin.DevicePolicyManager
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
-import android.app.admin.DevicePolicyManager
 
 /**
- * Lock authority for fall-to-sleep (F3).
+ * Lock authority + admin activation for fall-to-sleep (F3).
  *
  * lockNow() needs a Device Admin / DPC. When that capability is missing we do
  * a clean fallback: dim via the existing overlay and show ONE non-intrusive
@@ -31,6 +32,25 @@ object FallSleepLock {
             m.invoke(dpm, context.packageName) as Boolean
         }.getOrDefault(false)
         return admin || owner
+    }
+
+    /**
+     * Opens the system "Add device admin" screen for FallAdminReceiver.
+     * Falls back to the one-shot notification prompt if the screen/OEM blocks it.
+     */
+    fun enableAdmin(context: Context) {
+        val intent = Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+            .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, FallAdminReceiver.getComponentName(context))
+        try {
+            context.startActivity(intent)
+            TapLog.d("TAPWAK", "Device admin activation screen opened")
+        } catch (e: ActivityNotFoundException) {
+            TapLog.w("TAPWAK", "Device admin screen not found; falling back to prompt", e)
+            promptEnableAdmin(context)
+        } catch (e: Exception) {
+            TapLog.w("TAPWAK", "Device admin launch failed; falling back to prompt", e)
+            promptEnableAdmin(context)
+        }
     }
 
     fun lock(context: Context) {

@@ -68,6 +68,7 @@ import kotlin.math.sqrt
 private const val PREFS_WRITE_DEBOUNCE_MS = 300L
 
 class MainActivity : ComponentActivity() {
+    private val resumeTick = mutableStateOf(0)
 
     /** Re-read on resume so returning from the system overlay screen refreshes it. */
     private val overlayGranted = mutableStateOf(false)
@@ -139,6 +140,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
             super.onResume()
+            resumeTick.value++
             overlayGranted.value = Settings.canDrawOverlays(this)
             accessibilityEnabled.value = isAccessibilityEnabled(this)
             batteryOptimizationsIgnored.value = isIgnoringBatteryOptimizations(this)
@@ -162,9 +164,9 @@ class MainActivity : ComponentActivity() {
         // Read all Prefs once on a background thread at composition start -
         // instead of ~15 synchronous reads on the main thread during composition.
         val prefs = remember(context) { HomeScreenPrefs(context) }
-        LaunchedEffect(prefs) {
-            prefs.load()
-        }
+        LaunchedEffect(resumeTick.value) {
+                    prefs.load()
+                }
 
         var enabled by prefs.enabled
         var chargingOnly by prefs.chargingOnly
@@ -582,7 +584,7 @@ class MainActivity : ComponentActivity() {
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                     Spacer(Modifier.height(12.dp))
-                                                    Button(onClick = { FallSleepLock.promptEnableAdmin(context) }) {
+                                                    Button(onClick = { FallSleepLock.enableAdmin(context) }) {
                                                         Text("Enable device admin")
                                                     }
                                                 }
