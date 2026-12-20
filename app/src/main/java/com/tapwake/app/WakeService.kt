@@ -251,12 +251,11 @@ class WakeService : Service() {
     }
 
     private fun onUserPresent(context: Context) {
-        // Unlock/keyguard dismiss: re-arm the fall watcher even when the screen
-        // stayed on and ACTION_SCREEN_ON never fired.
-        armFallForScreenOn(context)
-        fallEngine?.noteWake()
-        TapLog.d("TAPWAK", "Fall re-armed on unlock (ACTION_USER_PRESENT)")
-    }
+            // Unlock/keyguard dismiss: idempotent re-arm. No noteWake() here - the
+            // cooldown must only come from lockNow (doLock), not from the unlock.
+            TapLog.d("TAPWAK", "REC|USER_PRESENT (keyguard dismiss)")
+            ensureFallArmed(context)
+        }
 
     private fun onScreenOff(context: Context) {
         val logging = buildString {
@@ -279,8 +278,8 @@ class WakeService : Service() {
         // The fall watcher is a screen-on mode: stop it before arming the
         // screen-off watchers (the lock is moot while the screen is off).
         fallEngine?.stop()
-        fallEngine = null
-        TapLog.d("TAPWAK", "Fall engine stopped (screen off)")
+                fallEngine = null
+                TapLog.d("TAPWAK", "REC|SCREEN_OFF (fall stopped)")
 
         // Arm independent screen-off modes before considering the tap-only mode.
         if (armForScreenOff(context)) return
@@ -349,8 +348,34 @@ class WakeService : Service() {
         return true
     }
 
-    /** Arms the fall watcher while the screen is on (the fall mode). */
-    private fun armFallForScreenOn(context: Context) {
+    /** Idempotent re-arm: re-register only if detached, skip only during the lockNow cooldown. */
+        private fun ensureFallArmed(context: Context) {
+            val engine = fallEngine ?: run {
+                TapLog.d("TAPWAK", "FALL|skipReason=engine-null")
+                return
+            }
+            if (!Prefs.isFallSleepEnabled(context)) {
+                TapLog.d("TAPWAK", "FALL|skipReason=fall-disabled")
+                return
+            }
+            engine.settleMs = Prefs.getFallSettleMs(context)
+            engine.cooldownMs = Prefs.getFallCooldownMs(context)
+            if (!engine.isListening) {
+                engine.start()
+                engine.arm()
+                TapLog.d("TAPWAK", "FALL|armFall(re-register)")
+                return
+            }
+            if (engine.isCooldownActive) {
+                TapLog.d("TAPWAK", "FALL|skipReason=cooldown")
+                return
+            }
+            engine.arm()
+            TapLog.d("TAPWAK", "FALL|armFall")
+        }
+
+        /** Arms the fall watcher while the screen is on (the fall mode). */
+        private fun armFallForScreenOn(context: Context) {
         val engine = fallEngine ?: return
         if (!Prefs.isFallSleepEnabled(context)) return
         
@@ -470,9 +495,9 @@ class WakeService : Service() {
         // Fall-to-sleep is the screen-on mode: re-arm it (and start the post-
         // wake cooldown so a freshly woken phone does not fall-lock instantly).
         if (Prefs.isFallSleepEnabled(this)) {
-            armFallForScreenOn(this)
-            fallEngine?.noteWake()
-        }
+                    TapLog.d("TAPWAK", "REC|SCREEN_ON (fall re-arm)")
+                    ensureFallArmed(this)
+                }
 
         if (!wasSelfWake) OverlayActivity.finishActive()
     }
@@ -506,9 +531,10 @@ class WakeService : Service() {
     private fun startWatchdog() {
         if (watchdogRunnable != null) return
         val runnable = object : Runnable {
-            override fun run() {
-                val ctx = this@WakeService
-                if (VolumeWakeSession.screenIsOff(ctx)) {
+                    override fun run() {
+                        val ctx = this@WakeService
+                        if (Prefs.isFallSleepEnabled(ctx)) ensureFallArmed(ctx)
+                        if (VolumeWakeSession.screenIsOff(ctx)) {
                     val keys = Prefs.isVolumeWakeEnabled(ctx) || Prefs.isMediaButtonWakeEnabled(ctx)
                     val gestures = keys || Prefs.isLiftEnabled(ctx) ||
                         Prefs.isShakeEnabled(ctx) || Prefs.isAirWaveEnabled(ctx)

@@ -191,12 +191,18 @@ class FallSleepEngine(
         TapLog.d("TAPWAK", "Fall watcher state reset")
     }
 
+    /** True while the lockNow cooldown window is active (re-arm is skipped). */
+    val isCooldownActive: Boolean
+        get() = SystemClock.elapsedRealtime() < cooldownUntil
+
+    /** Whether the accelerometer listener is currently registered. */
+    val isListening: Boolean
+        get() = listening
+
     /** Call on any wake (raise/keys/external) so the fall cannot fire right after waking. */
     fun noteWake() {
-        if (armed) {
-            cooldownUntil = maxOf(cooldownUntil, SystemClock.elapsedRealtime() + cooldownMs)
-            TapLog.d("TAPWAK", "Fall cooldown after wake: ${cooldownMs}ms")
-        }
+        // Wake events must NOT start the cooldown: it belongs to lockNow (doLock).
+        TapLog.d("TAPWAK", "FALL|noteWake (no cooldown)")
     }
 
     /** Debug/test: force the settled-lock path (simulate chest->thigh lock). */
