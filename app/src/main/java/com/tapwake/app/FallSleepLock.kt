@@ -54,17 +54,18 @@ object FallSleepLock {
     }
 
     fun lock(context: Context) {
-        if (isAdminActive(context)) {
+        val admin = isAdminActive(context)
+        if (admin) {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             if (dpm != null) {
                 val ok = runCatching { dpm.lockNow(); true }.getOrDefault(false)
                 if (ok) {
-                    TapLog.d("TAPWAK", "Fall lock: lockNow() via admin/DPO")
+                    TapLog.d("TAPWAK", "LOCK|adminActive=true lockNow=ok")
                     return
                 }
             }
         }
-        TapLog.w("TAPWAK", "Fall lock: no admin/DPO -> dim + prompt fallback")
+        TapLog.w("TAPWAK", "LOCK|adminActive=$admin -> dim + prompt fallback")
         fallback(context)
     }
 

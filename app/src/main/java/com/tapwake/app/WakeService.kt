@@ -124,7 +124,7 @@ class WakeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, buildNotification())
-        TapLog.d("TAPWAK", "Service started action=${intent?.action}")
+        TapLog.d("TAPWAK", "SVC|restart action=${intent?.action} fallEngine=${fallEngine != null} receiver=${screenReceiver?.let { System.identityHashCode(it) }}")
 
         // An external trigger (accessibility service / UI test) must not depend
         // on this service having been alive at the moment of the key press.
@@ -225,8 +225,11 @@ class WakeService : Service() {
         shakeEngine = null
         airWaveEngine?.stop()
         airWaveEngine = null
-        screenReceiver?.let { runCatching { unregisterReceiver(it) } }
-        screenReceiver = null
+        screenReceiver?.let {
+                    TapLog.d("TAPWAK", "SVC|destroy receiver=${System.identityHashCode(it)}")
+                    runCatching { unregisterReceiver(it) }
+                }
+                screenReceiver = null
         super.onDestroy()
     }
 
@@ -351,27 +354,27 @@ class WakeService : Service() {
     /** Idempotent re-arm: re-register only if detached, skip only during the lockNow cooldown. */
         private fun ensureFallArmed(context: Context) {
             val engine = fallEngine ?: run {
-                TapLog.d("TAPWAK", "FALL|skipReason=engine-null")
-                return
-            }
-            if (!Prefs.isFallSleepEnabled(context)) {
-                TapLog.d("TAPWAK", "FALL|skipReason=fall-disabled")
-                return
-            }
-            engine.settleMs = Prefs.getFallSettleMs(context)
-            engine.cooldownMs = Prefs.getFallCooldownMs(context)
-            if (!engine.isListening) {
-                engine.start()
-                engine.arm()
-                TapLog.d("TAPWAK", "FALL|armFall(re-register)")
-                return
-            }
-            if (engine.isCooldownActive) {
-                TapLog.d("TAPWAK", "FALL|skipReason=cooldown")
-                return
-            }
-            engine.arm()
-            TapLog.d("TAPWAK", "FALL|armFall")
+                        TapLog.d("TAPWAK", "FALL|skipReason=engine-null receiver=${screenReceiver?.let { System.identityHashCode(it) }}")
+                        return
+                    }
+                    if (!Prefs.isFallSleepEnabled(context)) {
+                        TapLog.d("TAPWAK", "FALL|skipReason=fall-disabled receiver=${screenReceiver?.let { System.identityHashCode(it) }}")
+                        return
+                    }
+                    engine.settleMs = Prefs.getFallSettleMs(context)
+                    engine.cooldownMs = Prefs.getFallCooldownMs(context)
+                    if (!engine.isListening) {
+                        engine.start()
+                        engine.arm()
+                        TapLog.d("TAPWAK", "FALL|armFall(re-register) receiver=${screenReceiver?.let { System.identityHashCode(it) }} listening=${engine.isListening} cooldownRemainingMs=${engine.cooldownRemainingMs} state=${engine.stateName} armed=${engine.isArmed}")
+                        return
+                    }
+                    if (engine.isCooldownActive) {
+                        TapLog.d("TAPWAK", "FALL|skipReason=cooldown receiver=${screenReceiver?.let { System.identityHashCode(it) }} listening=${engine.isListening} cooldownRemainingMs=${engine.cooldownRemainingMs} state=${engine.stateName} armed=${engine.isArmed}")
+                        return
+                    }
+                    engine.arm()
+                    TapLog.d("TAPWAK", "FALL|armFall receiver=${screenReceiver?.let { System.identityHashCode(it) }} listening=${engine.isListening} cooldownRemainingMs=${engine.cooldownRemainingMs} state=${engine.stateName} armed=${engine.isArmed}")
         }
 
         /** Arms the fall watcher while the screen is on (the fall mode). */

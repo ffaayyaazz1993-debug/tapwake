@@ -97,6 +97,7 @@ class FallSleepEngine(
     private var settleAngle = 0f
 
     private var cooldownUntil = 0L
+    private var lockCount = 0
     var settleMs: Long = DEFAULT_SETTLE_MS
     var cooldownMs: Long = DEFAULT_COOLDOWN_MS
 
@@ -199,6 +200,18 @@ class FallSleepEngine(
     val isListening: Boolean
         get() = listening
 
+    /** Arm state and lock count for diagnostics. */
+    val isArmed: Boolean
+        get() = armed
+
+    /** Numeric state name for logs. */
+    val stateName: String
+        get() = state.name
+
+    /** Milliseconds left in the lockNow cooldown (0 when inactive). */
+    val cooldownRemainingMs: Long
+        get() = (cooldownUntil - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+
     /** Call on any wake (raise/keys/external) so the fall cannot fire right after waking. */
     fun noteWake() {
         // Wake events must NOT start the cooldown: it belongs to lockNow (doLock).
@@ -216,13 +229,13 @@ class FallSleepEngine(
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!armed || event.sensor.type != Sensor.TYPE_ACCELEROMETER) {
-            TapLog.d("TAPWAK", "Fall event dropped: engine not armed (service state)")
+            TapLog.d("TAPWAK", "FALL|drop:not-armed state=${state.name} armed=$armed listening=$listening cooldownRemainingMs=$cooldownRemainingMs skipReason=not-armed")
             return
         }
         val now = SystemClock.elapsedRealtime()
         if (state == State.COOLDOWN) {
             if (now < cooldownUntil) {
-            TapLog.d("TAPWAK", "Fall event dropped: cooldown ($cooldownUntil-$now ms)")
+            TapLog.d("TAPWAK", "FALL|drop:cooldown state=${state.name} cooldownRemainingMs=${cooldownUntil-now} listenerAttached=$listening skipReason=cooldown")
             return
         }
             state = State.IDLE
@@ -355,14 +368,14 @@ class FallSleepEngine(
         } else if (state == State.FALL_CANDIDATE) {
             if (!inBand(pitchMag, rollMag, angle)) {
                 resetMotion(keepRest = true)
-                TapLog.d("TAPWAK", "Fall aborted: left band (pitch ${pitchMag} roll ${rollMag} tilt $angle; need pitch>${NEW_FALL_PITCH_MIN_DEGREES} roll>=${NEW_FALL_ROLL_MIN_DEGREES - NEW_FALL_ROLL_TOLERANCE_DEGREES} tilt>${NEW_FALL_TILT_MIN_DEGREES})")
+                TapLog.d("TAPWAK", "FALL|drop:left-band state=${state.name} cooldownRemainingMs=$cooldownRemainingMs listenerAttached=$listening pitch=${pitchMag} roll=${rollMag} tilt=$angle skipReason=left-band")
                 return
             }
             if (pitchMag < candidateMinPitch) candidateMinPitch = pitchMag
             if (rollMag < candidateMinRoll) candidateMinRoll = rollMag
             if (now - candidateSince > MOTION_CAP_MS) {
                 resetMotion(keepRest = true)
-                TapLog.d("TAPWAK", "Fall aborted: sustained motion without settle (motion cap ${MOTION_CAP_MS}ms, walking/pocket)")
+                TapLog.d("TAPWAK", "FALL|drop:motion-cap state=${state.name} cooldownRemainingMs=$cooldownRemainingMs listenerAttached=$listening skipReason=motion-cap")
             }
         }
     }
@@ -374,12 +387,13 @@ class FallSleepEngine(
             angle > NEW_FALL_TILT_MIN_DEGREES
 
     private fun doLock(now: Long, pitchMag: Float, rollMag: Float, angle: Float, simulated: Boolean = false) {
+        lockCount++
         state = State.COOLDOWN
         cooldownUntil = now + cooldownMs
         armed = false
         TapLog.d(
             "TAPWAK",
-            "${if (simulated) "Simulated" else "Fall"} settled (pitch ${pitchMag}°, roll ${rollMag}°, tilt ${angle}°) -> locking; cooldown ${cooldownMs}ms"
+            "FALL|lock #$lockCount state=COOLDOWN cooldownRemainingMs=$cooldownMs listenerAttached=$listening armed=false pitch=${pitchMag} roll=${rollMag} tilt=$angle -> lockNow/fallback"
         )
         onLock()
     }
