@@ -278,11 +278,11 @@ class WakeService : Service() {
         if (Prefs.isChargingOnly(context) && !isCharging(context)) return
         if (!Settings.canDrawOverlays(context)) return
 
-        // The fall watcher is a screen-on mode: stop it before arming the
-        // screen-off watchers (the lock is moot while the screen is off).
+        // The fall watcher is a screen-on mode: stop its sensor listener before arming the
+        // screen-off watchers (the lock is moot while the screen is off). Keep the engine
+        // instance: SCREEN_ON / USER_PRESENT must re-register and re-arm this same state machine.
         fallEngine?.stop()
-                fallEngine = null
-                TapLog.d("TAPWAK", "REC|SCREEN_OFF (fall stopped)")
+        TapLog.d("TAPWAK", "REC|SCREEN_OFF (fall stopped; engine retained)")
 
         // Arm independent screen-off modes before considering the tap-only mode.
         if (armForScreenOff(context)) return
