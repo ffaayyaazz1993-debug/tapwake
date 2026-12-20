@@ -209,15 +209,22 @@ class FallSleepEngine(
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
     override fun onSensorChanged(event: SensorEvent) {
-        if (!armed || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+        if (!armed || event.sensor.type != Sensor.TYPE_ACCELEROMETER) {
+            TapLog.d("TAPWAK", "Fall event dropped: engine not armed (service state)")
+            return
+        }
         val now = SystemClock.elapsedRealtime()
         if (state == State.COOLDOWN) {
-            if (now < cooldownUntil) return
+            if (now < cooldownUntil) {
+            TapLog.d("TAPWAK", "Fall event dropped: cooldown ($cooldownUntil-$now ms)")
+            return
+        }
             state = State.IDLE
             candidateSince = 0L
             candidateMinPitch = Float.MAX_VALUE
             candidateMinRoll = Float.MAX_VALUE
             settleSince = 0L
+            armed = true // self-arm after cooldown so repeated drops re-trigger
         }
         lastSensorEventAt = now
 
@@ -305,7 +312,8 @@ class FallSleepEngine(
                         restAngle = angle
                         restAnchorAt = now
                     } else if (abs(pitchMag - restPitch) > REST_ANGLE_DRIFT_MAX) {
-                        restSince = now
+                                    TapLog.d("TAPWAK", "Fall rejected: walking/pocket drift (pitch $pitchMag roll $rollMag tilt $angle)")
+                                    restSince = now
                         restPitch = pitchMag
                         restAngle = angle
                         restAnchorAt = now
@@ -341,14 +349,14 @@ class FallSleepEngine(
         } else if (state == State.FALL_CANDIDATE) {
             if (!inBand(pitchMag, rollMag, angle)) {
                 resetMotion(keepRest = true)
-                TapLog.d("TAPWAK", "Fall aborted: left band (pitch ${pitchMag} roll ${rollMag} tilt $angle)")
+                TapLog.d("TAPWAK", "Fall aborted: left band (pitch ${pitchMag} roll ${rollMag} tilt $angle; need pitch>${NEW_FALL_PITCH_MIN_DEGREES} roll>=${NEW_FALL_ROLL_MIN_DEGREES - NEW_FALL_ROLL_TOLERANCE_DEGREES} tilt>${NEW_FALL_TILT_MIN_DEGREES})")
                 return
             }
             if (pitchMag < candidateMinPitch) candidateMinPitch = pitchMag
             if (rollMag < candidateMinRoll) candidateMinRoll = rollMag
             if (now - candidateSince > MOTION_CAP_MS) {
                 resetMotion(keepRest = true)
-                TapLog.d("TAPWAK", "Fall aborted: sustained motion without settle (walking?)")
+                TapLog.d("TAPWAK", "Fall aborted: sustained motion without settle (motion cap ${MOTION_CAP_MS}ms, walking/pocket)")
             }
         }
     }
@@ -402,7 +410,7 @@ class FallSleepEngine(
         /** Candidate band: abs(pitch) > 35, abs(roll) >= 40 (tolerance below), tilt > 50. */
         const val NEW_FALL_PITCH_MIN_DEGREES = 35f
         const val NEW_FALL_ROLL_MIN_DEGREES = 40f
-        const val NEW_FALL_ROLL_TOLERANCE_DEGREES = 3f
+        const val NEW_FALL_ROLL_TOLERANCE_DEGREES = 20f
         const val NEW_FALL_TILT_MIN_DEGREES = 50f
 
         const val MIN_SETTLE_MS = 600L
