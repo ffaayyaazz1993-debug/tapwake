@@ -315,7 +315,7 @@ class MainActivity : ComponentActivity() {
                                                 )
                                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                     listOf(5f, 10f, 15f).forEach { t ->
-                                                        val activeT = r?.tiltDeg?.let { tilt -> listOf(5f, 10f, 15f).last { it <= tilt } } ?: -1f
+                                                        val activeT = r?.tiltDeg?.let { tilt -> listOf(5f, 10f, 15f).lastOrNull { it <= tilt } } ?: -1f
                                                         Text(
                                                             if (t == activeT) "● ${t.toInt()}°" else "${t.toInt()}°",
                                                             style = MaterialTheme.typography.labelMedium,
