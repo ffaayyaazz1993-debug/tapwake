@@ -45,6 +45,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -54,6 +56,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.SystemClock
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.sqrt
 
 private const val PREFS_WRITE_DEBOUNCE_MS = 300L
 
@@ -66,6 +76,43 @@ class MainActivity : ComponentActivity() {
      * settings activity that interrupts scrolling; on return this reflects the
      * real state instead of optimistically assuming the grant succeeded. */
     private val batteryOptimizationsIgnored = mutableStateOf(false)
+
+    private val angleManager by lazy { getSystemService(SensorManager::class.java) }
+    private val angleSensor by lazy { angleManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) }
+    private var angleListener: SensorEventListener? = null
+
+    private fun registerAngleReader() {
+        if (angleListener != null || angleSensor == null) return
+        val listener = object : SensorEventListener {
+            private var lastAt = 0L
+            private var lastTilt = Float.MAX_VALUE
+            override fun onSensorChanged(event: SensorEvent) {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastAt < 100) return
+                val gx = event.values[0]
+                val gy = event.values[1]
+                val gz = event.values[2]
+                val mag = sqrt(gx * gx + gy * gy + gz * gz)
+                if (mag <= 0f) return
+                val tilt = Math.toDegrees(acos(abs(gz / mag).toDouble())).toFloat()
+                val pitch = Math.toDegrees(Math.atan2(-gy.toDouble(), Math.sqrt((gx * gx + gz * gz).toDouble()))).toFloat()
+                val roll = Math.toDegrees(Math.atan2(gx.toDouble(), gz.toDouble())).toFloat()
+                if (now - lastAt >= 100 || abs(tilt - lastTilt) >= 0.5f) {
+                    lastAt = now
+                    lastTilt = tilt
+                    AngleReadoutState.update(pitch, roll, tilt, Prefs.getLiftSensitivity(this@MainActivity))
+                }
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        angleListener = listener
+        angleManager.registerListener(listener, angleSensor, SensorManager.SENSOR_DELAY_NORMAL, 0)
+    }
+
+    private fun unregisterAngleReader() {
+        angleListener?.let { angleManager.unregisterListener(it) }
+        angleListener = null
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,11 +138,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onResume() {
-        super.onResume()
-        overlayGranted.value = Settings.canDrawOverlays(this)
-        accessibilityEnabled.value = isAccessibilityEnabled(this)
-        batteryOptimizationsIgnored.value = isIgnoringBatteryOptimizations(this)
-    }
+            super.onResume()
+            overlayGranted.value = Settings.canDrawOverlays(this)
+            accessibilityEnabled.value = isAccessibilityEnabled(this)
+            batteryOptimizationsIgnored.value = isIgnoringBatteryOptimizations(this)
+            registerAngleReader()
+        }
+
+        override fun onPause() {
+            unregisterAngleReader()
+            super.onPause()
+        }
 
     @Composable
     private fun HomeScreen(
@@ -127,7 +180,8 @@ class MainActivity : ComponentActivity() {
         var airSensitivity by prefs.airSensitivity
         var tiltLock by prefs.tiltLock
         var tiltLockAngle by prefs.tiltLockAngle
-        val anyWakeEnabled = enabled || liftEnabled || volumeWake || mediaButtonWake ||
+                val readout by AngleReadoutState.readout.collectAsState()
+                        val anyWakeEnabled = enabled || liftEnabled || volumeWake || mediaButtonWake ||
             chargerWake || shakeWake || airWave || tiltLock
 
         // Slider writes are debounced (300 ms after the last drag frame) and the
@@ -249,13 +303,29 @@ class MainActivity : ComponentActivity() {
                             steps = 7
                         )
                         Text(
-                            "Lower wakes as soon as the phone lifts; higher needs a clearer raise.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
+                                                    "Lower wakes as soon as the phone lifts; higher needs a clearer raise.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                val r = readout
+                                                Text(
+                                                    "Pitch ${r?.pitchDeg?.roundToInt() ?: 0}°   Roll ${r?.rollDeg?.roundToInt() ?: 0}°   Tilt ${r?.tiltDeg?.roundToInt() ?: 0}°   Target ${r?.thresholdDeg?.roundToInt() ?: 0}°",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    listOf(5f, 10f, 15f).forEach { t ->
+                                                        val activeT = r?.tiltDeg?.let { tilt -> listOf(5f, 10f, 15f).last { it <= tilt } } ?: -1f
+                                                        Text(
+                                                            if (t == activeT) "● ${t.toInt()}°" else "${t.toInt()}°",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = if (t == activeT) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
 
             item(key = "toggle-volume-keys") {
                 ToggleRow(

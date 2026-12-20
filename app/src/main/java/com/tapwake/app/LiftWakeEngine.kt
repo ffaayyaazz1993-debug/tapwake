@@ -93,7 +93,9 @@ class LiftWakeEngine(
     private var invalidStreak = 0
 
     /** Last onSensorChanged timestamp while armed; 0 = no event yet this arm cycle. */
-    private var lastSensorEventAt = 0L
+        private var lastSensorEventAt = 0L
+        private var lastUiUpdateAt = 0L
+        private var lastUiTilt = Float.MAX_VALUE
 
     /** Sensor delivery watchdog - re-registers the listener when Doze suspends delivery. */
     private val sensorWatchdog = Handler(Looper.getMainLooper())
@@ -269,7 +271,19 @@ class LiftWakeEngine(
         val tiltRatio = (gravity[2] / magnitude).coerceIn(-1f, 1f)
         val angle = Math.toDegrees(acos(abs(tiltRatio).toDouble())).toFloat()
 
-        /* Linear acceleration (gravity removed) tells us still vs moving. */
+                val gx = gravity[0]
+                val gy = gravity[1]
+                val gz = gravity[2]
+                val pitch = Math.toDegrees(Math.atan2(-gy.toDouble(), Math.sqrt((gx * gx + gz * gz).toDouble()))).toFloat()
+                        val roll = Math.toDegrees(Math.atan2(gx.toDouble(), gz.toDouble())).toFloat()
+                val uiNow = SystemClock.elapsedRealtime()
+                if (uiNow - lastUiUpdateAt >= 100L || abs(angle - lastUiTilt) >= 0.5f) {
+                    lastUiUpdateAt = uiNow
+                    lastUiTilt = angle
+                    AngleReadoutState.update(pitch, roll, angle, sensitivityDegrees)
+                }
+
+                /* Linear acceleration (gravity removed) tells us still vs moving. */
         val dx = raw[0] - gravity[0]
         val dy = raw[1] - gravity[1]
         val dz = raw[2] - gravity[2]
