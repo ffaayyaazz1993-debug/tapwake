@@ -379,12 +379,15 @@ class LiftWakeEngine(
         if (!isFlat) flatMoveSince = 0L   // tilted up - cancel flat gesture, tilt path handles it
 
         // Tilt wake: pitch or roll lift past the sensitivity angle
-        val movedUpright = angle > moveMinAngle + UPRIGHT_EPSILON
-        val reachedThreshold = angle >= sensitivityDegrees
-        if (movedUpright && reachedThreshold) {
-            fireTiltWake(now, angle)
-            return
-        }
+        val inOrientationBounds = pitch >= PITCH_MIN_DEGREES && pitch <= PITCH_MAX_DEGREES &&
+                    roll >= ROLL_MIN_DEGREES && roll <= ROLL_MAX_DEGREES &&
+                    angle >= TILT_MIN_DEGREES
+                val movedUpright = angle > moveMinAngle + UPRIGHT_EPSILON
+                val reachedThreshold = angle >= sensitivityDegrees
+                if (movedUpright && reachedThreshold && inOrientationBounds) {
+                    fireTiltWake(now, angle, pitch, roll)
+                    return
+                }
 
         // Lift window expired: nothing fired
         if (now - leftRestAt > LIFT_WINDOW_MS) {
@@ -392,7 +395,7 @@ class LiftWakeEngine(
         }
     }
 
-    private fun fireTiltWake(now: Long, angle: Float) {
+    private fun fireTiltWake(now: Long, angle: Float, pitch: Float, roll: Float) {
         val restDwell = leftRestAt - restSince
         val riseDuration = now - leftRestAt
         val riseSinceMin = now - minAngleAt
@@ -409,7 +412,7 @@ class LiftWakeEngine(
         armed = false
         TapLog.d(
             "TAPWAK",
-            "Pickup detected (tilt): $angle deg from rest $fromAngle deg (rest ${restDwell}ms, rise ${riseDuration}ms, rate ${rate.toInt()} deg/s)"
+            "Pickup detected (tilt): pitch=$pitch roll=$roll angle=$angle deg from rest $fromAngle deg (rest ${restDwell}ms, rise ${riseDuration}ms, rate ${rate.toInt()} deg/s)"
         )
         onLift()
     }
@@ -444,8 +447,14 @@ class LiftWakeEngine(
         private const val UPRIGHT_EPSILON = 2f        // must tilt at least this much more upright
         private const val REST_DWELL_MS = 300L
         private const val LIFT_WINDOW_MS = 800L
-        private const val FLAT_ANGLE_MAX = 15f        // degrees: phone treated as flat
-        private const val HORIZONTAL_LINEAR_FLOOR = 0.7f  // m/s^2 deliberate flat move
+        private const val UPRIGHT_EPSILON = 2f        // degrees: phone treated as flat
+                private const val PITCH_MIN_DEGREES = -5f
+                private const val PITCH_MAX_DEGREES = 0f
+                private const val ROLL_MIN_DEGREES = -30f
+                private const val ROLL_MAX_DEGREES = 30f
+                private const val TILT_MIN_DEGREES = -5f
+                private const val FLAT_ANGLE_MAX = 15f        // degrees: phone treated as flat
+                private const val HORIZONTAL_LINEAR_FLOOR = 0.7f  // m/s^2 deliberate flat move
         private const val FLAT_MOVE_MIN_MS = 150L     // min flat-move duration before settle counts
         private const val REST_ANGLE_DRIFT_MAX = 20f  // rest orientation must stay this stable
         private const val TILT_DIP_EPSILON = 10f      // mid-lift dip of this size aborts
