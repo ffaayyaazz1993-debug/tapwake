@@ -171,7 +171,7 @@ class WakeService : Service() {
         // re-arms the sensors on that path.
         if (!liftArmed &&
             VolumeWakeSession.screenIsOff(this) &&
-            Prefs.isEnabled(this) &&
+            Prefs.isWakeServiceEnabled(this) &&
             Settings.canDrawOverlays(this)
         ) {
             armForScreenOff(this)
@@ -239,15 +239,12 @@ class WakeService : Service() {
         }
         TapLog.d("TAPWAK", logging)
 
-        if (!Prefs.isEnabled(context)) return
         if (Prefs.isChargingOnly(context) && !isCharging(context)) return
         if (!Settings.canDrawOverlays(context)) return
 
-        val lift = Prefs.isLiftEnabled(context)
-        val shake = Prefs.isShakeEnabled(context)
-        val air = Prefs.isAirWaveEnabled(context)
-        val keys = Prefs.isVolumeWakeEnabled(context) || Prefs.isMediaButtonWakeEnabled(context)
+        // Arm independent screen-off modes before considering the tap-only mode.
         if (armForScreenOff(context)) return
+        if (!Prefs.isEnabled(context)) return
 
         // Tap mode needs no wake lock: the overlay window itself turns the
         // screen back on and holds it while it is visible. Only this path shows
@@ -320,7 +317,14 @@ class WakeService : Service() {
         volumeWakeSession?.deactivate()
         shakeEngine?.disarm()
         airWaveEngine?.disarm()
-        if (!Prefs.isEnabled(context) || !Settings.canDrawOverlays(context)) {
+        val sourceEnabled = when (source) {
+            "raise" -> Prefs.isLiftEnabled(context)
+            "shake" -> Prefs.isShakeEnabled(context)
+            "air wave" -> Prefs.isAirWaveEnabled(context)
+            "volume" -> Prefs.isVolumeWakeEnabled(context)
+            else -> Prefs.isWakeServiceEnabled(context)
+        }
+        if (!sourceEnabled || !Settings.canDrawOverlays(context)) {
             liftEngine?.stop()
             shakeEngine?.stop()
             airWaveEngine?.stop()
@@ -355,8 +359,13 @@ class WakeService : Service() {
 
     /** Wakes from a source that can run even if this service was killed. */
     private fun onExternalWake(source: String) {
-        if (!Prefs.isEnabled(this) || !Settings.canDrawOverlays(this)) {
-            TapLog.w("TAPWAK", "External wake blocked: enabled=${Prefs.isEnabled(this)} overlay=${Settings.canDrawOverlays(this)}")
+        val sourceEnabled = when (source) {
+            "charger" -> Prefs.isChargerWakeEnabled(this)
+            "media button" -> Prefs.isMediaButtonWakeEnabled(this)
+            else -> Prefs.isWakeServiceEnabled(this)
+        }
+        if (!sourceEnabled || !Settings.canDrawOverlays(this)) {
+            TapLog.w("TAPWAK", "External wake blocked: source=$source enabled=$sourceEnabled overlay=${Settings.canDrawOverlays(this)}")
             return
         }
         liftArmed = false
@@ -497,6 +506,11 @@ class WakeService : Service() {
 
         /** How often to verify the screen-off volume watcher is still armed. */
         private const val WATCHDOG_INTERVAL_MS = 30_000L
+
+        /** Keep the foreground watcher alive while at least one service-backed mode is enabled. */
+        fun sync(context: Context) {
+            if (Prefs.isWakeServiceEnabled(context)) start(context) else stop(context)
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, WakeService::class.java)

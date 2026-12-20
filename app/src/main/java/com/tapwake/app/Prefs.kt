@@ -25,6 +25,15 @@ object Prefs {
     fun isEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_ENABLED, true)
 
+    /** True when any mode needs the foreground screen-off watcher service. */
+    fun isWakeServiceEnabled(context: Context): Boolean =
+        isEnabled(context) ||
+            isLiftEnabled(context) ||
+            isVolumeWakeEnabled(context) ||
+            isMediaButtonWakeEnabled(context) ||
+            isShakeEnabled(context) ||
+            isAirWaveEnabled(context)
+
     fun setEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
     }

@@ -12,7 +12,7 @@ class MediaButtonWakeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_MEDIA_BUTTON) return
-        if (!Prefs.isEnabled(context) || !Prefs.isMediaButtonWakeEnabled(context)) return
+        if (!Prefs.isMediaButtonWakeEnabled(context)) return
         if (!Settings.canDrawOverlays(context)) return
 
         val key = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)

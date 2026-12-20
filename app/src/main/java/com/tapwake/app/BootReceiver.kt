@@ -16,7 +16,7 @@ class BootReceiver : BroadcastReceiver() {
             "android.intent.action.QUICKBOOT_POWERON"
         )
         if (action !in bootActions) return
-        if (Prefs.isEnabled(context)) {
+        if (Prefs.isWakeServiceEnabled(context)) {
             WakeService.start(context)
         }
     }

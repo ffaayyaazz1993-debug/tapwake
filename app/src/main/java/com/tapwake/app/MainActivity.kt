@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
         // WakeService itself reads SharedPreferences in onStartCommand, so start
         // it on the IO thread instead of blocking onCreate / first composition.
         lifecycleScope.launch(Dispatchers.IO) {
-            if (Prefs.isEnabled(this@MainActivity)) WakeService.start(this@MainActivity)
+            WakeService.sync(this@MainActivity)
         }
         setContent {
             MaterialTheme {
@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
         var airSensitivity by prefs.airSensitivity
         var tiltLock by prefs.tiltLock
         var tiltLockAngle by prefs.tiltLockAngle
+        val anyWakeEnabled = enabled || liftEnabled || volumeWake || mediaButtonWake ||
+            chargerWake || shakeWake || airWave || tiltLock
 
         // Slider writes are debounced (300 ms after the last drag frame) and the
         // actual SharedPreferences commit runs on Dispatchers.IO, so rapid drags
@@ -180,7 +182,7 @@ class MainActivity : ComponentActivity() {
                             enabled = wanted
                             scope.launch {
                                 withContext(Dispatchers.IO) { PrefsAsync.setEnabled(context, wanted) }
-                                if (wanted) WakeService.start(context) else WakeService.stop(context)
+                                WakeService.sync(context)
                             }
                         }
                     }
@@ -196,7 +198,7 @@ class MainActivity : ComponentActivity() {
                         liftEnabled = value
                         scope.launch {
                             withContext(Dispatchers.IO) { PrefsAsync.setLiftEnabled(context, value) }
-                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                            WakeService.sync(context)
                         }
                     }
                 )
@@ -224,7 +226,7 @@ class MainActivity : ComponentActivity() {
                                     withContext(Dispatchers.IO) {
                                         PrefsAsync.setLiftBrightness(context, liftBrightness)
                                     }
-                                    if (enabled) WakeService.start(context)
+                                    WakeService.sync(context)
                                 }
                             },
                             valueRange = 0.03f..0.30f
@@ -240,7 +242,7 @@ class MainActivity : ComponentActivity() {
                                 writeLiftSensitivity(value)
                             },
                             onValueChangeFinished = {
-                                if (enabled) WakeService.start(context)
+                                WakeService.sync(context)
                             },
                             valueRange = 5f..45f,
                             steps = 7
@@ -263,7 +265,7 @@ class MainActivity : ComponentActivity() {
                         volumeWake = value
                         scope.launch {
                             withContext(Dispatchers.IO) { PrefsAsync.setVolumeWakeEnabled(context, value) }
-                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                            WakeService.sync(context)
                         }
                     }
                 )
@@ -278,7 +280,7 @@ class MainActivity : ComponentActivity() {
                         shakeWake = value
                         scope.launch {
                             withContext(Dispatchers.IO) { PrefsAsync.setShakeEnabled(context, value) }
-                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                            WakeService.sync(context)
                         }
                     }
                 )
@@ -306,7 +308,7 @@ class MainActivity : ComponentActivity() {
                                     withContext(Dispatchers.IO) {
                                         PrefsAsync.setShakeSensitivity(context, shakeSensitivity)
                                     }
-                                    if (enabled) WakeService.start(context)
+                                    WakeService.sync(context)
                                 }
                             },
                             valueRange = 1f..10f,
@@ -330,7 +332,7 @@ class MainActivity : ComponentActivity() {
                         airWave = value
                         scope.launch {
                             withContext(Dispatchers.IO) { PrefsAsync.setAirWaveEnabled(context, value) }
-                            if (enabled) WakeService.start(context) else WakeService.stop(context)
+                            WakeService.sync(context)
                         }
                     }
                 )
@@ -359,7 +361,7 @@ class MainActivity : ComponentActivity() {
                                     withContext(Dispatchers.IO) {
                                         PrefsAsync.setAirWaveSensitivity(context, airSensitivity)
                                     }
-                                    if (enabled) WakeService.start(context)
+                                    WakeService.sync(context)
                                 }
                             },
                             valueRange = 1f..10f,
@@ -394,7 +396,10 @@ class MainActivity : ComponentActivity() {
                     checked = mediaButtonWake,
                     onChange = { value ->
                         mediaButtonWake = value
-                        scope.launch { withContext(Dispatchers.IO) { PrefsAsync.setMediaButtonWakeEnabled(context, value) } }
+                        scope.launch {
+                            withContext(Dispatchers.IO) { PrefsAsync.setMediaButtonWakeEnabled(context, value) }
+                            WakeService.sync(context)
+                        }
                     }
                 )
             }
@@ -581,9 +586,28 @@ class MainActivity : ComponentActivity() {
 
             item(key = "turn-everything-off") {
                 OutlinedButton(
-                    onClick = { WakeService.stop(context); Prefs.setEnabled(context, false); enabled = false },
+                    onClick = {
+                        Prefs.setEnabled(context, false)
+                        Prefs.setLiftEnabled(context, false)
+                        Prefs.setVolumeWakeEnabled(context, false)
+                        Prefs.setMediaButtonWakeEnabled(context, false)
+                        Prefs.setChargerWakeEnabled(context, false)
+                        Prefs.setShakeEnabled(context, false)
+                        Prefs.setAirWaveEnabled(context, false)
+                        Prefs.setTiltLockEnabled(context, false)
+                        enabled = false
+                        liftEnabled = false
+                        volumeWake = false
+                        mediaButtonWake = false
+                        chargerWake = false
+                        shakeWake = false
+                        airWave = false
+                        tiltLock = false
+                        VolumeKeyAccessibilityService.refreshTiltLock()
+                        WakeService.sync(context)
+                    },
                     modifier = Modifier.fillMaxWidth(),
-                    enabled = enabled
+                    enabled = anyWakeEnabled
                 ) { Text("Turn everything off") }
                 Spacer(Modifier.height(48.dp))
             }
