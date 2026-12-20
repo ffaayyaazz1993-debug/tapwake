@@ -179,10 +179,12 @@ class MainActivity : ComponentActivity() {
         var airWave by prefs.airWave
         var airSensitivity by prefs.airSensitivity
         var tiltLock by prefs.tiltLock
-        var tiltLockAngle by prefs.tiltLockAngle
+                var tiltLockAngle by prefs.tiltLockAngle
+                var fallSleep by prefs.fallSleep
+                var fallAdminActive by prefs.fallAdminActive
                 val readout by AngleReadoutState.readout.collectAsState()
                         val anyWakeEnabled = enabled || liftEnabled || volumeWake || mediaButtonWake ||
-            chargerWake || shakeWake || airWave || tiltLock
+                                    chargerWake || shakeWake || airWave || tiltLock || fallSleep
 
         // Slider writes are debounced (300 ms after the last drag frame) and the
         // actual SharedPreferences commit runs on Dispatchers.IO, so rapid drags
@@ -538,16 +540,58 @@ class MainActivity : ComponentActivity() {
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (!volumeAccessEnabled) {
-                            Spacer(Modifier.height(8.dp))
-                            Button(onClick = { openAccessibilitySettings(context) }) {
-                                Text("Enable accessibility to allow locking")
-                            }
-                        }
-                    }
-                }
-            }
+                                                    Spacer(Modifier.height(8.dp))
+                                                    Button(onClick = { openAccessibilitySettings(context) }) {
+                                                        Text("Enable accessibility to allow locking")
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
 
-            if (volumeWake && !volumeAccessEnabled) {
+                                    item(key = "toggle-fall-to-sleep") {
+                                        ToggleRow(
+                                            title = "Fall to sleep",
+                                            subtitle = if (fallAdminActive) "Lock when the phone goes from chest to waist (admin active)" else "Chest -> waist locks; fallback: dim + prompt (device admin not active)",
+                                            checked = fallSleep,
+                                            onChange = { value ->
+                                                fallSleep = value
+                                                scope.launch {
+                                                    withContext(Dispatchers.IO) { PrefsAsync.setFallSleepEnabled(context, value) }
+                                                    if (value) FallSleepLock.promptIfNeeded(context)
+                                                    WakeService.sync(context)
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    if (fallSleep && !fallAdminActive) {
+                                        item(key = "fall-admin-card") {
+                                            Surface(
+                                                tonalElevation = 2.dp,
+                                                shape = MaterialTheme.shapes.medium,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(Modifier.padding(16.dp)) {
+                                                    Text("Device admin needed for instant lock", style = MaterialTheme.typography.titleMedium)
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(
+                                                        "Without Device Admin/DPC, fall-to-sleep dims the screen and shows one prompt; " +
+                                                            "the phone still locks on its usual timeout.",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                    Spacer(Modifier.height(12.dp))
+                                                    Button(onClick = { FallSleepLock.promptEnableAdmin(context) }) {
+                                                        Text("Enable device admin")
+                                                    }
+                                                }
+                                            }
+                                            Spacer(Modifier.height(16.dp))
+                                        }
+                                    }
+
+                                    if (volumeWake && !volumeAccessEnabled) {
                 item(key = "volume-access-card") {
                     Surface(
                         tonalElevation = 2.dp,
@@ -666,14 +710,16 @@ class MainActivity : ComponentActivity() {
                         Prefs.setShakeEnabled(context, false)
                         Prefs.setAirWaveEnabled(context, false)
                         Prefs.setTiltLockEnabled(context, false)
-                        enabled = false
-                        liftEnabled = false
-                        volumeWake = false
-                        mediaButtonWake = false
-                        chargerWake = false
-                        shakeWake = false
-                        airWave = false
-                        tiltLock = false
+                                                Prefs.setFallSleepEnabled(context, false)
+                                                enabled = false
+                                                liftEnabled = false
+                                                volumeWake = false
+                                                mediaButtonWake = false
+                                                chargerWake = false
+                                                shakeWake = false
+                                                airWave = false
+                                                tiltLock = false
+                                                fallSleep = false
                         VolumeKeyAccessibilityService.refreshTiltLock()
                         WakeService.sync(context)
                     },
@@ -845,76 +891,84 @@ class MainActivity : ComponentActivity() {
      * during every composition.
      */
     class HomeScreenPrefs(private val context: Context) {
-        val enabled = mutableStateOf(true)
-        val chargingOnly = mutableStateOf(false)
-        val liftEnabled = mutableStateOf(false)
-        val liftBrightness = mutableStateOf(0.10f)
-        val liftSensitivity = mutableStateOf(10f)
-        val volumeWake = mutableStateOf(false)
-        val mediaButtonWake = mutableStateOf(false)
-        val chargerWake = mutableStateOf(false)
-        val shakeWake = mutableStateOf(false)
-        val shakeSensitivity = mutableStateOf(4f)
-        val airWave = mutableStateOf(false)
-        val airSensitivity = mutableStateOf(8f)
-        val tiltLock = mutableStateOf(false)
-        val tiltLockAngle = mutableStateOf(50f)
+            val enabled = mutableStateOf(true)
+            val chargingOnly = mutableStateOf(false)
+            val liftEnabled = mutableStateOf(false)
+            val liftBrightness = mutableStateOf(0.10f)
+            val liftSensitivity = mutableStateOf(10f)
+            val volumeWake = mutableStateOf(false)
+            val mediaButtonWake = mutableStateOf(false)
+            val chargerWake = mutableStateOf(false)
+            val shakeWake = mutableStateOf(false)
+            val shakeSensitivity = mutableStateOf(4f)
+            val airWave = mutableStateOf(false)
+            val airSensitivity = mutableStateOf(8f)
+            val tiltLock = mutableStateOf(false)
+            val tiltLockAngle = mutableStateOf(50f)
+            val fallSleep = mutableStateOf(false)
+            val fallAdminActive = mutableStateOf(false)
 
-        /** One background pass over the prefs file, then publish all values on the main thread. */
-        suspend fun load() {
-            val snapshot = withContext(Dispatchers.IO) {
-                Snapshot(
-                    enabled = Prefs.isEnabled(context),
-                    chargingOnly = Prefs.isChargingOnly(context),
-                    liftEnabled = Prefs.isLiftEnabled(context),
-                    liftBrightness = Prefs.getLiftBrightness(context),
-                    liftSensitivity = Prefs.getLiftSensitivity(context),
-                    volumeWake = Prefs.isVolumeWakeEnabled(context),
-                    mediaButtonWake = Prefs.isMediaButtonWakeEnabled(context),
-                    chargerWake = Prefs.isChargerWakeEnabled(context),
-                    shakeWake = Prefs.isShakeEnabled(context),
-                    shakeSensitivity = Prefs.getShakeSensitivity(context),
-                    airWave = Prefs.isAirWaveEnabled(context),
-                    airSensitivity = Prefs.getAirWaveSensitivity(context),
-                    tiltLock = Prefs.isTiltLockEnabled(context),
-                    tiltLockAngle = Prefs.getTiltLockAngle(context),
-                )
+            /** One background pass over the prefs file, then publish all values on the main thread. */
+            suspend fun load() {
+                val snapshot = withContext(Dispatchers.IO) {
+                    Snapshot(
+                        enabled = Prefs.isEnabled(context),
+                        chargingOnly = Prefs.isChargingOnly(context),
+                        liftEnabled = Prefs.isLiftEnabled(context),
+                        liftBrightness = Prefs.getLiftBrightness(context),
+                        liftSensitivity = Prefs.getLiftSensitivity(context),
+                        volumeWake = Prefs.isVolumeWakeEnabled(context),
+                        mediaButtonWake = Prefs.isMediaButtonWakeEnabled(context),
+                        chargerWake = Prefs.isChargerWakeEnabled(context),
+                        shakeWake = Prefs.isShakeEnabled(context),
+                        shakeSensitivity = Prefs.getShakeSensitivity(context),
+                        airWave = Prefs.isAirWaveEnabled(context),
+                        airSensitivity = Prefs.getAirWaveSensitivity(context),
+                        tiltLock = Prefs.isTiltLockEnabled(context),
+                        tiltLockAngle = Prefs.getTiltLockAngle(context),
+                        fallSleep = Prefs.isFallSleepEnabled(context),
+                        fallAdminActive = FallSleepLock.isAdminActive(context),
+                    )
+                }
+                withContext(Dispatchers.Main) {
+                    enabled.value = snapshot.enabled
+                    chargingOnly.value = snapshot.chargingOnly
+                    liftEnabled.value = snapshot.liftEnabled
+                    liftBrightness.value = snapshot.liftBrightness
+                    liftSensitivity.value = snapshot.liftSensitivity
+                    volumeWake.value = snapshot.volumeWake
+                    mediaButtonWake.value = snapshot.mediaButtonWake
+                    chargerWake.value = snapshot.chargerWake
+                    shakeWake.value = snapshot.shakeWake
+                    shakeSensitivity.value = snapshot.shakeSensitivity
+                    airWave.value = snapshot.airWave
+                    airSensitivity.value = snapshot.airSensitivity
+                    tiltLock.value = snapshot.tiltLock
+                    tiltLockAngle.value = snapshot.tiltLockAngle
+                    fallSleep.value = snapshot.fallSleep
+                    fallAdminActive.value = snapshot.fallAdminActive
+                }
             }
-            withContext(Dispatchers.Main) {
-                enabled.value = snapshot.enabled
-                chargingOnly.value = snapshot.chargingOnly
-                liftEnabled.value = snapshot.liftEnabled
-                liftBrightness.value = snapshot.liftBrightness
-                liftSensitivity.value = snapshot.liftSensitivity
-                volumeWake.value = snapshot.volumeWake
-                mediaButtonWake.value = snapshot.mediaButtonWake
-                chargerWake.value = snapshot.chargerWake
-                shakeWake.value = snapshot.shakeWake
-                shakeSensitivity.value = snapshot.shakeSensitivity
-                airWave.value = snapshot.airWave
-                airSensitivity.value = snapshot.airSensitivity
-                tiltLock.value = snapshot.tiltLock
-                tiltLockAngle.value = snapshot.tiltLockAngle
-            }
+
+            private data class Snapshot(
+                val enabled: Boolean,
+                val chargingOnly: Boolean,
+                val liftEnabled: Boolean,
+                val liftBrightness: Float,
+                val liftSensitivity: Float,
+                val volumeWake: Boolean,
+                val mediaButtonWake: Boolean,
+                val chargerWake: Boolean,
+                val shakeWake: Boolean,
+                val shakeSensitivity: Float,
+                val airWave: Boolean,
+                val airSensitivity: Float,
+                val tiltLock: Boolean,
+                val tiltLockAngle: Float,
+                val fallSleep: Boolean,
+                val fallAdminActive: Boolean,
+            )
         }
-
-        private data class Snapshot(
-            val enabled: Boolean,
-            val chargingOnly: Boolean,
-            val liftEnabled: Boolean,
-            val liftBrightness: Float,
-            val liftSensitivity: Float,
-            val volumeWake: Boolean,
-            val mediaButtonWake: Boolean,
-            val chargerWake: Boolean,
-            val shakeWake: Boolean,
-            val shakeSensitivity: Float,
-            val airWave: Boolean,
-            val airSensitivity: Float,
-            val tiltLock: Boolean,
-            val tiltLockAngle: Float,
-        )
-    }
 
     /**
      * Writes slider values to Prefs `debounceMillis` after the last drag frame

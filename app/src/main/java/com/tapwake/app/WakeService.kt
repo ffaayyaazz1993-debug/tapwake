@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.util.Log
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
@@ -18,6 +17,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import androidx.core.app.NotificationCompat
 
 /**
@@ -25,6 +25,9 @@ import androidx.core.app.NotificationCompat
  * foreground service so Android does not kill it mid-session; the overlay itself
  * is what allows a background activity start, which needs the SYSTEM_ALERT_WINDOW
  * grant from the user.
+ *
+ * Also runs the fall-to-sleep watcher while the screen is on (chest -> waist
+ * locks); the raise/shake/air/key watchers are screen-off only.
  */
 class WakeService : Service() {
 
@@ -38,6 +41,9 @@ class WakeService : Service() {
 
     /** Proximity wave detector, can run alongside the other screen-off watchers. */
     private var airWaveEngine: AirWaveEngine? = null
+
+    /** Fall-to-sleep state machine, armed while the screen is on. */
+    private var fallEngine: FallSleepEngine? = null
 
     /** Screen-off volume-key wake via a MediaSession remote volume provider. */
     private var volumeWakeSession: VolumeWakeSession? = null
@@ -70,6 +76,7 @@ class WakeService : Service() {
         liftEngine = LiftWakeEngine(this) { onLiftDetected() }
         shakeEngine = ShakeWakeEngine(this) { onShakeDetected() }
         airWaveEngine = AirWaveEngine(this) { onAirWaveDetected() }
+        fallEngine = FallSleepEngine(this) { onFallLocked() }
         volumeWakeSession = VolumeWakeSession(this) { source ->
             if (source == "media button") onExternalWake(source) else onVolumeWake()
         }
@@ -78,15 +85,23 @@ class WakeService : Service() {
     /** Debug-only trigger: delivers to the dynamic receiver while the service is running. */
     private val simulateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == ACTION_SIMULATE_LIFT) {
-                TapLog.d("TAPWAK", "Simulated lift received (dynamic receiver)")
-                onLiftDetected()
-            } else if (intent.action == ACTION_SIMULATE_SHAKE) {
-                TapLog.d("TAPWAK", "Simulated shake received (dynamic receiver)")
-                onShakeDetected()
-            } else if (intent.action == ACTION_SIMULATE_AIR_WAVE) {
-                TapLog.d("TAPWAK", "Simulated air wave received (dynamic receiver)")
-                onAirWaveDetected()
+            when (intent.action) {
+                ACTION_SIMULATE_LIFT -> {
+                    TapLog.d("TAPWAK", "Simulated lift received (dynamic receiver)")
+                    onLiftDetected()
+                }
+                ACTION_SIMULATE_SHAKE -> {
+                    TapLog.d("TAPWAK", "Simulated shake received (dynamic receiver)")
+                    onShakeDetected()
+                }
+                ACTION_SIMULATE_AIR_WAVE -> {
+                    TapLog.d("TAPWAK", "Simulated air wave received (dynamic receiver)")
+                    onAirWaveDetected()
+                }
+                ACTION_SIMULATE_FALL -> {
+                    TapLog.d("TAPWAK", "Simulated fall lock received (dynamic receiver)")
+                    fallEngine?.simulateLock()
+                }
             }
         }
     }
@@ -146,10 +161,11 @@ class WakeService : Service() {
         if (!simulateRegistered) {
             try {
                 registerReceiver(simulateReceiver, IntentFilter().apply {
-                addAction(ACTION_SIMULATE_LIFT)
-                addAction(ACTION_SIMULATE_SHAKE)
-                addAction(ACTION_SIMULATE_AIR_WAVE)
-            })
+                    addAction(ACTION_SIMULATE_LIFT)
+                    addAction(ACTION_SIMULATE_SHAKE)
+                    addAction(ACTION_SIMULATE_AIR_WAVE)
+                    addAction(ACTION_SIMULATE_FALL)
+                })
                 simulateRegistered = true
             } catch (e: SecurityException) {
                 TapLog.w("TAPWAK", "Cannot register simulate receiver", e)
@@ -176,6 +192,11 @@ class WakeService : Service() {
         ) {
             armForScreenOff(this)
         }
+        // Service (re)started with the screen on and fall-to-sleep enabled: arm
+        // the fall watcher (it is the screen-on mode for this feature).
+        if (Prefs.isFallSleepEnabled(this) && !VolumeWakeSession.screenIsOff(this)) {
+            armFallForScreenOn(this)
+        }
 
         startWatchdog()
         return START_STICKY
@@ -188,6 +209,8 @@ class WakeService : Service() {
         watchdogRunnable = null
         releaseKeepAwake()
         volumeWakeSession?.deactivate()
+        fallEngine?.stop()
+        fallEngine = null
         if (simulateRegistered) {
             try { unregisterReceiver(simulateReceiver) } catch (_: IllegalArgumentException) { }
             simulateRegistered = false
@@ -235,12 +258,18 @@ class WakeService : Service() {
             append(", sensitivity=").append(Prefs.getLiftSensitivity(context))
             append(", shake=").append(Prefs.isShakeEnabled(context))
             append(", air=").append(Prefs.isAirWaveEnabled(context))
+            append(", fallEnabled=").append(Prefs.isFallSleepEnabled(context))
             append(", canOverlay=").append(Settings.canDrawOverlays(context))
         }
         TapLog.d("TAPWAK", logging)
 
         if (Prefs.isChargingOnly(context) && !isCharging(context)) return
         if (!Settings.canDrawOverlays(context)) return
+
+        // The fall watcher is a screen-on mode: stop it before arming the
+        // screen-off watchers (the lock is moot while the screen is off).
+        fallEngine?.stop()
+        fallEngine = null
 
         // Arm independent screen-off modes before considering the tap-only mode.
         if (armForScreenOff(context)) return
@@ -309,9 +338,22 @@ class WakeService : Service() {
         return true
     }
 
+    /** Arms the fall watcher while the screen is on (the fall mode). */
+    private fun armFallForScreenOn(context: Context) {
+        val engine = fallEngine ?: return
+        if (!Prefs.isFallSleepEnabled(context)) return
+        engine.fallThresholdDegrees = Prefs.getFallThreshold(context)
+        engine.settleMs = Prefs.getFallSettleMs(context)
+        engine.cooldownMs = Prefs.getFallCooldownMs(context)
+        engine.start()
+        engine.arm()
+        TapLog.d("TAPWAK", "Armed fall-to-sleep (screen on)")
+    }
+
     /** Called by [LiftWakeEngine] when a flat-to-upright raise is detected. */
     private fun onLiftDetected(source: String = "raise") {
         val context = applicationContext
+        fallEngine?.noteWake()
         liftArmed = false
         releaseKeepAwake()
         volumeWakeSession?.deactivate()
@@ -357,6 +399,11 @@ class WakeService : Service() {
         onLiftDetected("air wave")
     }
 
+    /** Called when the fall state machine settles: lock (admin) or dim+prompt fallback. */
+    private fun onFallLocked() {
+        FallSleepLock.lock(applicationContext)
+    }
+
     /** Wakes from a source that can run even if this service was killed. */
     private fun onExternalWake(source: String) {
         val sourceEnabled = when (source) {
@@ -368,6 +415,7 @@ class WakeService : Service() {
             TapLog.w("TAPWAK", "External wake blocked: source=$source enabled=$sourceEnabled overlay=${Settings.canDrawOverlays(this)}")
             return
         }
+        fallEngine?.noteWake()
         liftArmed = false
         releaseKeepAwake()
         volumeWakeSession?.deactivate()
@@ -407,6 +455,13 @@ class WakeService : Service() {
         liftEngine?.stop()
         shakeEngine?.stop()
         airWaveEngine?.stop()
+
+        // Fall-to-sleep is the screen-on mode: re-arm it (and start the post-
+        // wake cooldown so a freshly woken phone does not fall-lock instantly).
+        if (Prefs.isFallSleepEnabled(this)) {
+            armFallForScreenOn(this)
+            fallEngine?.noteWake()
+        }
 
         if (!wasSelfWake) OverlayActivity.finishActive()
     }
@@ -496,6 +551,7 @@ class WakeService : Service() {
         const val ACTION_SIMULATE_LIFT = "com.tapwake.app.action.SIMULATE_LIFT"
         const val ACTION_SIMULATE_SHAKE = "com.tapwake.app.action.SIMULATE_SHAKE"
         const val ACTION_SIMULATE_AIR_WAVE = "com.tapwake.app.action.SIMULATE_AIR_WAVE"
+        const val ACTION_SIMULATE_FALL = "com.tapwake.app.action.SIMULATE_FALL"
 
         /** Wake triggered outside the service (accessibility service / UI test). */
         const val ACTION_WAKE_EXTERNAL = "com.tapwake.app.action.WAKE_EXTERNAL"
