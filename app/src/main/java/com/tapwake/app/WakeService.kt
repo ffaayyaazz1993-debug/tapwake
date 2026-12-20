@@ -342,7 +342,7 @@ class WakeService : Service() {
     private fun armFallForScreenOn(context: Context) {
         val engine = fallEngine ?: return
         if (!Prefs.isFallSleepEnabled(context)) return
-        engine.fallThresholdDegrees = Prefs.getFallThreshold(context)
+        
         engine.settleMs = Prefs.getFallSettleMs(context)
         engine.cooldownMs = Prefs.getFallCooldownMs(context)
         engine.start()

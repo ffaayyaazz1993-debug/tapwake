@@ -182,7 +182,7 @@ object Prefs {
 
     /** Pitch magnitude below which the phone counts as waist/low. */
     fun getFallThreshold(context: Context): Float =
-        prefs(context).getFloat(KEY_FALL_THRESHOLD, FallSleepEngine.DEFAULT_FALL_THRESHOLD_DEGREES)
+        prefs(context).getFloat(KEY_FALL_THRESHOLD, 60f)
 
     fun setFallThreshold(context: Context, value: Float) {
         prefs(context).edit().putFloat(KEY_FALL_THRESHOLD, value).apply()
