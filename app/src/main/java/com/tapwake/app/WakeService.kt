@@ -233,19 +233,29 @@ class WakeService : Service() {
     private fun registerScreenReceiver() {
         if (screenReceiver != null) return
         val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-        }
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 when (intent.action) {
                     Intent.ACTION_SCREEN_OFF -> onScreenOff(context)
                     Intent.ACTION_SCREEN_ON -> onScreenOn()
+                    Intent.ACTION_USER_PRESENT -> onUserPresent(context)
                 }
             }
         }
         screenReceiver = receiver
         registerReceiver(receiver, filter)
+    }
+
+    private fun onUserPresent(context: Context) {
+        // Unlock/keyguard dismiss: re-arm the fall watcher even when the screen
+        // stayed on and ACTION_SCREEN_ON never fired.
+        armFallForScreenOn(context)
+        fallEngine?.noteWake()
+        TapLog.d("TAPWAK", "Fall re-armed on unlock (ACTION_USER_PRESENT)")
     }
 
     private fun onScreenOff(context: Context) {
@@ -270,6 +280,7 @@ class WakeService : Service() {
         // screen-off watchers (the lock is moot while the screen is off).
         fallEngine?.stop()
         fallEngine = null
+        TapLog.d("TAPWAK", "Fall engine stopped (screen off)")
 
         // Arm independent screen-off modes before considering the tap-only mode.
         if (armForScreenOff(context)) return
