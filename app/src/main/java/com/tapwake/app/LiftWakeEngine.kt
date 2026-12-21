@@ -92,12 +92,15 @@ class LiftWakeEngine(
     /* Sample hygiene */
     private var invalidStreak = 0
 
-    /** Last onSensorChanged timestamp while armed; 0 = no event yet this arm cycle. */
-        private var lastSensorEventAt = 0L
-        private var lastUiUpdateAt = 0L
-        private var lastUiTilt = Float.MAX_VALUE
+    /** Sensor timestamps are reset on every registration/arm cycle. */
+    private var lastSensorEventAt = 0L
+    private var listenerRegisteredAt = 0L
+    private var lastRegistrationAttemptAt = 0L
+    private var registrationFailureLogged = false
+    private var lastUiUpdateAt = 0L
+    private var lastUiTilt = Float.MAX_VALUE
 
-    /** Sensor delivery watchdog - re-registers the listener when Doze suspends delivery. */
+    /** Sensor delivery watchdog, including the case where the first callback never arrives. */
     private val sensorWatchdog = Handler(Looper.getMainLooper())
     private var sensorWatchdogRunnable: Runnable? = null
 
@@ -107,26 +110,42 @@ class LiftWakeEngine(
 
     fun start() {
         val sensor = accelerometer ?: run {
-            TapLog.w("TAPWAK", "No accelerometer - pick up to wake unavailable")
+            Log.w(TAG, "No accelerometer - pick up to wake unavailable")
             return
         }
-        if (!listening) {
-            registerAccelerometer(sensor)
-            startSensorWatchdog()
-            TapLog.d("TAPWAK", "Accelerometer listener registered")
-        }
+        if (!listening) registerAccelerometer(sensor)
+        startSensorWatchdog()
     }
 
-    private fun registerAccelerometer(sensor: Sensor) {
-        sensorManager?.registerListener(this, sensor, SensorManager.SENSOR_DELAY_NORMAL, 0)
-        listening = true
+    private fun registerAccelerometer(sensor: Sensor): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        lastRegistrationAttemptAt = now
+        lastSensorEventAt = 0L
+        val registered = sensorManager?.registerListener(
+            this,
+            sensor,
+            SensorManager.SENSOR_DELAY_NORMAL,
+            0
+        ) == true
+        listening = registered
+        listenerRegisteredAt = if (registered) now else 0L
+
+        if (registered) {
+            registrationFailureLogged = false
+            Log.i(TAG, "Accelerometer listener registered (SENSOR_DELAY_NORMAL)")
+        } else if (!registrationFailureLogged) {
+            registrationFailureLogged = true
+            Log.w(TAG, "Accelerometer registration rejected; watchdog will retry")
+        }
+        return registered
     }
 
     private fun unregisterAccelerometer() {
-        if (listening) {
-            sensorManager?.unregisterListener(this)
-            listening = false
-        }
+        if (listening) sensorManager?.unregisterListener(this)
+        listening = false
+        listenerRegisteredAt = 0L
+        lastSensorEventAt = 0L
+        registrationFailureLogged = false
     }
 
     fun stop() {
@@ -139,10 +158,22 @@ class LiftWakeEngine(
         stopSensorWatchdog()
         val runnable = object : Runnable {
             override fun run() {
-                if (armed && listening && lastSensorEventAt > 0L) {
-                    val gap = SystemClock.elapsedRealtime() - lastSensorEventAt
-                    if (gap > SENSOR_GAP_MS) {
-                        rearmAfterSensorGap()
+                if (armed) {
+                    val now = SystemClock.elapsedRealtime()
+                    if (!listening) {
+                        if (now - lastRegistrationAttemptAt >= WATCHDOG_POLL_MS) {
+                            accelerometer?.let { registerAccelerometer(it) }
+                        }
+                    } else {
+                        // Use registration time until the first sensor callback arrives.
+                        val lastSignal = if (lastSensorEventAt > 0L) {
+                            lastSensorEventAt
+                        } else {
+                            listenerRegisteredAt
+                        }
+                        if (lastSignal > 0L && now - lastSignal >= SENSOR_GAP_MS) {
+                            rearmAfterSensorGap()
+                        }
                     }
                 }
                 sensorWatchdog.postDelayed(this, WATCHDOG_POLL_MS)
@@ -165,13 +196,16 @@ class LiftWakeEngine(
     private fun rearmAfterSensorGap() {
         val now = SystemClock.elapsedRealtime()
         unregisterAccelerometer()
-        accelerometer?.let { registerAccelerometer(it) }
-        lastSensorEventAt = now
         resetState()
-        TapLog.w(
-            "TAPWAK",
-            "No sensor events for ${SENSOR_GAP_MS}ms while armed - re-registered " +
-                "listener and re-armed (deviceIdle=${powerManager?.isDeviceIdleMode == true})"
+        // The phone was already at rest before the listener stalled. Start a
+        // fresh dwell anchor now; do not leave restSince at zero after recovery.
+        restSince = now
+        restAnchorAt = now
+        val registered = accelerometer?.let { registerAccelerometer(it) } == true
+        Log.w(
+            TAG,
+            "Sensor gap >=${SENSOR_GAP_MS}ms; listener re-register=$registered " +
+                "(deviceIdle=${powerManager?.isDeviceIdleMode == true})"
         )
     }
 
@@ -186,6 +220,9 @@ class LiftWakeEngine(
         // long-rest failure.
         restSince = SystemClock.elapsedRealtime()
         restAnchorAt = restSince
+        lastSensorEventAt = 0L
+        if (!listening) accelerometer?.let { registerAccelerometer(it) }
+        if (sensorWatchdogRunnable == null) startSensorWatchdog()
         TapLog.d("TAPWAK", "Pickup watcher armed (sensitivity=${sensitivityDegrees} deg)")
     }
 
@@ -232,7 +269,11 @@ class LiftWakeEngine(
 
         val raw = event.values
         val now = SystemClock.elapsedRealtime()
+        val firstSampleThisRegistration = lastSensorEventAt == 0L
         lastSensorEventAt = now
+        if (firstSampleThisRegistration && listenerRegisteredAt > 0L) {
+            Log.i(TAG, "First accelerometer sample received after ${now - listenerRegisteredAt}ms")
+        }
 
         /* ---------- sample hygiene: garbage / freefall / discontinuities ---------- */
         val rawMag = sqrt(raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2])
@@ -378,18 +419,16 @@ class LiftWakeEngine(
         if (isFlat && isHardMove && flatMoveSince == 0L) flatMoveSince = now
         if (!isFlat) flatMoveSince = 0L   // tilted up - cancel flat gesture, tilt path handles it
 
-        // Tilt wake: pitch or roll lift past the sensitivity angle
-        // Pitch uses atan2(-gy, ...): positive gy is negative pitch.
-        // Accept the requested lower bound and all positive pitch values.
-        // Tilt angle is unsigned (0..90); sensitivityDegrees is its real floor.
-        val inOrientationBounds = pitch >= PITCH_MIN_DEGREES &&
-            roll >= ROLL_MIN_DEGREES && roll <= ROLL_MAX_DEGREES
-                val movedUpright = angle > moveMinAngle + UPRIGHT_EPSILON
-                val reachedThreshold = angle >= sensitivityDegrees
-                if (movedUpright && reachedThreshold && inOrientationBounds) {
-                    fireTiltWake(now, angle, pitch, roll)
-                    return
-                }
+        // Use the unsigned gravity tilt, not absolute pitch/roll cut-offs.
+        // Pitch/roll change sign and range with portrait/landscape grip; an
+        // absolute pitch >= -5 or roll +/-30 gate rejects valid pickup angles.
+        // The tilt magnitude is 0..90 degrees and is already direction-agnostic.
+        val movedUpright = angle > moveMinAngle + UPRIGHT_EPSILON
+        val reachedThreshold = angle >= sensitivityDegrees
+        if (movedUpright && reachedThreshold) {
+            fireTiltWake(now, angle, pitch, roll)
+            return
+        }
 
         // Lift window expired: nothing fired
         if (now - leftRestAt > LIFT_WINDOW_MS) {
@@ -437,6 +476,7 @@ class LiftWakeEngine(
     }
 
     companion object {
+        private const val TAG = "TapWakeRaise"
         private const val FILTER_ALPHA = 0.8f
         private const val STILL_THRESHOLD = 0.5f      // m/s^2 linear below this = at rest
 
@@ -446,14 +486,11 @@ class LiftWakeEngine(
         private const val INVALID_STREAK_MAX = 3      // sustained invalid samples abort the gesture
         private const val SPIKE_LINEAR_CEIL = 12f     // m/s^2 single-sample jump vs frozen gravity
 
-        private const val UPRIGHT_EPSILON = 2f        // must tilt at least this much more upright
+        private const val UPRIGHT_EPSILON = 2f        // minimum tilt progress during pickup
         private const val REST_DWELL_MS = 300L
         private const val LIFT_WINDOW_MS = 800L
-        private const val PITCH_MIN_DEGREES = -5f
-        private const val ROLL_MIN_DEGREES = -30f
-        private const val ROLL_MAX_DEGREES = 30f
-                private const val FLAT_ANGLE_MAX = 15f        // degrees: phone treated as flat
-                private const val HORIZONTAL_LINEAR_FLOOR = 0.7f  // m/s^2 deliberate flat move
+        private const val FLAT_ANGLE_MAX = 15f        // degrees: phone treated as flat
+        private const val HORIZONTAL_LINEAR_FLOOR = 0.7f  // m/s^2 deliberate flat move
         private const val FLAT_MOVE_MIN_MS = 150L     // min flat-move duration before settle counts
         private const val REST_ANGLE_DRIFT_MAX = 20f  // rest orientation must stay this stable
         private const val TILT_DIP_EPSILON = 10f      // mid-lift dip of this size aborts
@@ -466,8 +503,8 @@ class LiftWakeEngine(
         const val MAX_SENSITIVITY_DEGREES = 45f
         const val DEFAULT_SENSITIVITY_DEGREES = 10f
 
-        const val SENSOR_GAP_MS = 5_000L      // re-register listener if no events this long while armed
-        const val WATCHDOG_POLL_MS = 5_000L   // sensor delivery watchdog poll interval
+        const val SENSOR_GAP_MS = 5_000L      // no callback this long means the listener stalled
+        const val WATCHDOG_POLL_MS = 2_000L   // also retries when the first callback never arrives
         const val REST_REANCHOR_MS = 30_000L  // re-anchor rest reference every 30s during a long rest
     }
 }
